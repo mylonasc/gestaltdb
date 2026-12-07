@@ -21,9 +21,7 @@ def check_offline(snapshot):
     assert set(snapshot["phases"]) == {"RE-E1", "RE-E2", "RE-E3", "RE-E4", "RE-E5"}
     for key in ("RE-E1", "RE-E2", "RE-E3", "RE-E4", "RE-E5"):
         assert snapshot["phases"][key]["state"] == "closed", key
-    for key in ("194",):
-        assert snapshot["followups"][key]["state"] == "open", key
-    for key in ("200", "248", "249", "250", "251", "252", "253", "254", "255", "256", "370", "371", "373", "374", "381", "385", "391", "392", "393", "394", "395", "396"):
+    for key in ("200", "248", "249", "250", "251", "252", "253", "254", "255", "256", "370", "371", "373", "374", "381", "385", "391", "392", "393", "394", "395", "396", "194"):
         assert snapshot["followups"][key]["state"] == "closed", key
     assert 385 in snapshot["expected_sub_issues"]["156"]
     assert "open_sub_issue" not in snapshot["followups"]["200"]

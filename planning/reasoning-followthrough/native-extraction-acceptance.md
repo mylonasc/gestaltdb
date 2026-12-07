@@ -4,10 +4,21 @@ Historical audit baseline: integration `96a9103`, originally targeting
 `feature/onto-dev-epic-2`. That target is fulfilled history, not current work
 instructions. Current authority is `EPIC_REASONING_ENGINE.md` sections 1–4.
 
-Current reconciliation (2026-11-01T23:07:18Z): #450 and HSA-02 #461 are merged
-to main `dcc90e2`; the earlier integration blocker below is resolved. #194 stays
-open for closure reconciliation, not because its source or measurements are
-missing. HSA-03/HSA-04 are separately on `hsa-dev` (`af08f60`), with HSA-06 pilot
+Closure reconciliation (2026-12-08): #194 is **closed**. Each original
+requirement row below has a delivered, explicitly bounded disposition, and the
+measured decision remains **defer automatic native adoption** with ordinary
+extraction as default. Post-selection filter boundaries remain limits, not
+missing implementation. The deferred performance work stayed on the closed #451
+epic, and optional HSA-05 (#458) stays open as deferred and is not a closure
+requirement. No native speedup, universal acceleration, installed-release or
+OS-cold claim is made; single/repeated observations retain their stated
+source/host/cache limitations. The dated reconciliation paragraphs below are
+retained as history, not as current status.
+
+Reconciliation at 2026-11-01T23:07:18Z: #450 and HSA-02 #461 are merged
+to main `dcc90e2`; the earlier integration blocker below is resolved. #194 stayed
+open for closure reconciliation at that time, not because its source or
+measurements were missing. HSA-03/HSA-04 are separately on `hsa-dev` (`af08f60`), with HSA-06 pilot
 evidence in `planning/reasoning-followthrough/hsa-06-pilot.md`. Dense construction
 clears the preserved 900s gate, but selective native latency/RSS still misses the
 ordinary-relative goal. Native adoption and optional new-index HSA-05 remain
@@ -63,8 +74,8 @@ new consumer or automatically weaken semantics to fill every experimental row.
 
 Conversely, a benchmark-only locator is not production historical locator
 admission, and post-decode/post-selection filters must not be renamed physical
-storage pushdown. Those are the specific original/native-source boundaries to
-reconcile before #194 closure, separately from raw capability availability.
+storage pushdown. Those are the specific original/native-source boundaries that
+closure reconciliation confirmed, separately from raw capability availability.
 
 ## Historical locator continuation (post-#368)
 
@@ -80,10 +91,11 @@ limits/profiles expose the different work units.
 
 This addressed the historical locator/source correctness gap and reached main
 through #369. Actual-adapter measurements/decision are delivered separately in
-PR #450, now merged; issue closure reconciliation remains. Existing benchmark-only
-locator and full-record native reports are not relabelled measurements of this
-source. Original scale evidence remains valid for the modes it measured; do not
-infer a universal acceleration or automatically close #194 from this additive API.
+PR #450, now merged; issue closure reconciliation completed 2026-12-08. Existing
+benchmark-only locator and full-record native reports are not relabelled
+measurements of this source. Original scale evidence remains valid for the modes
+it measured; the additive API plus defer decision, not the API alone, is what
+supports closure.
 
 ## Actual-adapter benchmark continuation (2026-11-01)
 
@@ -101,8 +113,9 @@ This is extraction-only, not a relabelling of inference/support/publication resu
 
 The actual-adapter scale comparison and explicit defer decision are now recorded
 in `docs/reasoning-native-locator-claims.rst`, with committed reports under
-`benchmarks/results/reasoning-194-locator-*`. PR #450 integration/review is now
-complete; closure reconciliation is not blocked on #451 optimization debt. Repeated isolated measurements
+`benchmarks/results/reasoning-194-locator-*`. PR #450 integration/review and the
+2026-12-08 closure reconciliation are complete; closure was not blocked on #451
+optimization debt. Repeated isolated measurements
 remain necessary for a future adoption claim; single observations suffice to keep
 the existing default and explicitly defer adoption. Preserve earlier raw/full-record/
 assertion-only results separately and distinguish dense construction failure from

@@ -6,7 +6,8 @@ readiness `40168451655`. Shared admission is in
 `reasoning/generation.py` (`admit`; see `docs/reasoning-admission.rst`); binary
 defaults remain unchanged. #248's acceptance reconciliation
 is merged via #362 and #248 is closed after green post-merge checks.
-Benchmark crossovers in #194 remain the gate for enabling new physical paths.
+Benchmark crossovers recorded under #194 remain the gate for enabling new
+physical paths.
 
 Implemented: `reasoning/adapters/execution.py` connects the decision
 to real engines through one opt-in entry: verified `ExecutorRequest`, optional
@@ -43,7 +44,8 @@ reference parity, not adoption or a memory guarantee. The #255 continuation adds
 48 clean-source parity-verified 100K observations through the real dispatcher,
 using a caller-owned 1M cap; full timing/RSS/native accounting boundaries are in
 `docs/reasoning-frontier-benchmarks.rst`. Indexed remains default. General native
-historical/concurrent-source admission remains separate #194 work.
+transactional/concurrent-source admission remains separate from this typed path
+and was not part of the delivered #194 locator source.
 
 | Requested mode | Initial admitted implementation |
 |---|---|
@@ -85,5 +87,6 @@ The measured improvement supports explicit bounded opt-in, not universal speed,
 memory or automatic selection claims. Session prerequisites are delivered by
 the authenticated point/session contract, not by trusting caller checksums.
 No new native runtime, full-OWL claim, main merge or release is part of #255.
-General native extraction (#194), authentication amortization and broader
-scale/durability/concurrency gates of #156 remain open independently.
+General native extraction (#194) and the #451 authentication-amortization
+follow-up are closed with native adoption deferred; broader scale, durability and
+concurrency evidence stays bounded as recorded, not implied by this path.

@@ -291,5 +291,6 @@ uv run python planning/reasoning-engine/check_tracking.py --github
 The strict typing gate covers 31 modules. Live GitHub tracking matches the
 snapshot; the regenerated workbook preserves all 136 feature dispositions and
 original acceptance rows. `hsa-dev` has since forward-merged `main` (#470);
-remaining hsa-dev-vs-published-wheel boundaries and pending #194/#451 work are
-reconciled rather than promoted to completed features.
+remaining hsa-dev-vs-published-wheel boundaries and the then-pending #194/#451
+work were reconciled rather than promoted to completed features; both issues
+are now closed with native adoption deferred.

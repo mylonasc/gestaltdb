@@ -6,8 +6,9 @@ predicates also occur in rule heads. Tests retain recursive intermediate
 subjects and compare specialized answers before/after predicate pruning.
 
 This does not yet reduce backend reads: passing a predicate set to an adapter
-that scans then filters is not pushdown. Integration remains blocked by #248
-and #194. Next steps are predicate-alias inversion, indexed multi-predicate
+that scans then filters is not pushdown. At this milestone, integration remained
+blocked by #248 and #194; both are now closed. Next steps are predicate-alias
+inversion, indexed multi-predicate
 claims extraction under one view, and a frontier strategy that never confines
 all recursive reads to the initial bound subject. Track scanned/decoded rows,
 not merely the number of final answers.
@@ -23,5 +24,6 @@ matches nothing when aliases exist, because request predicates are
 storage-level. ``ClaimMapping.storage_predicates`` inverts logical names to
 the exact storage set (aliased sources plus unmapped passthrough; aliased-away
 names excluded), with parity tested through aliased extraction and closure.
-Binding/frontier I/O and native acceleration measurements remain open; #194's
-native decoder comparison is untouched.
+Binding/frontier I/O and native acceleration adoption remain open as separate
+work; #194's native decoder comparison is recorded separately with adoption
+deferred and is not touched by this demand work.
