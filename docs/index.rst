@@ -41,7 +41,7 @@ Choose a capability
    * - Integrate reasoning with a database or saved state
      - :doc:`reasoning-workflows`
    * - Explore or exchange results
-     - :doc:`visualization`, :doc:`networkx`
+     - :doc:`graph-introspection`, :doc:`visualization`, :doc:`networkx`
    * - Operate, recover or measure workloads
      - :doc:`operations`, :doc:`performance`
 
@@ -86,6 +86,7 @@ benchmarks are separated from the first-run path.
    storage-backends
    serializers
    data-access
+   graph-introspection
    ingestion
    property-filtering
    cypher-tutorial

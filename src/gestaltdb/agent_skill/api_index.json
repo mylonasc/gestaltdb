@@ -1,7 +1,8 @@
 {
   "generated_from": {
     "src/gestaltdb/epistemic_engine.py": "6dc354771d5e7719a21123c051b46ebf49cc46b7cafbc677f7f4f6329e14ea03",
-    "src/gestaltdb/graphdb.py": "71c70430b10f94a22fd9913e7f128bf44dffdec180b3be1dae840e95925c4985",
+    "src/gestaltdb/graphdb.py": "0e264ab53e1003e240bff3674cabcdfea38e39d0d8eafb4eb40cdbe219cee86d",
+    "src/gestaltdb/introspection.py": "ccf27b150f5d5fdf1e0f35d0b4bad5df184842399509e10070e8bd1a86a47f24",
     "src/gestaltdb/rules_engine.py": "cce4cf56c288e60875d011082d9816b22a56b5f64dad8fa64a4e5228cdf01d13",
     "src/gestaltdb/temporal_engine.py": "4ee2d7cf9ebe41f55beb30df17c7f7c4e13eceaec50027cc6b8de5bdb423fe40"
   },
@@ -908,6 +909,47 @@
       "topic": "quickstart"
     },
     {
+      "examples": [
+        {
+          "doc": "indexing",
+          "example": 1
+        }
+      ],
+      "line": 274,
+      "name": "node_label_counts",
+      "returns": "",
+      "signature": "node_label_counts(node_label: str | None=None, node_type: str | None=None, node_type_property: str='kind')",
+      "summary": "Count each selected node once per native label.",
+      "topic": "indexing"
+    },
+    {
+      "examples": [],
+      "line": 252,
+      "name": "node_labels",
+      "returns": "",
+      "signature": "node_labels(node_label: str | None=None, node_type: str | None=None, node_type_property: str='kind')",
+      "summary": "List distinct native labels in sorted order.",
+      "topic": "indexing"
+    },
+    {
+      "examples": [],
+      "line": 283,
+      "name": "node_type_counts",
+      "returns": "",
+      "signature": "node_type_counts(node_label: str | None=None, node_type: str | None=None, node_type_property: str='kind')",
+      "summary": "Count selected nodes by semantic type, using None for missing types.",
+      "topic": "indexing"
+    },
+    {
+      "examples": [],
+      "line": 258,
+      "name": "node_types",
+      "returns": "",
+      "signature": "node_types(node_label: str | None=None, node_type: str | None=None, node_type_property: str='kind')",
+      "summary": "List distinct semantic node types, omitting missing types.",
+      "topic": "indexing"
+    },
+    {
       "examples": [],
       "line": 484,
       "name": "nodes",
@@ -1214,6 +1256,24 @@
       "topic": "sampling"
     },
     {
+      "examples": [],
+      "line": 292,
+      "name": "relation_type_counts",
+      "returns": "",
+      "signature": "relation_type_counts(relation_type: str | None=None, relation_type_property: str='type', node_label: str | None=None, node_type: str | None=None, node_type_property: str='kind')",
+      "summary": "Count selected edges by relationship type, using None for missing types.",
+      "topic": "indexing"
+    },
+    {
+      "examples": [],
+      "line": 265,
+      "name": "relation_types",
+      "returns": "",
+      "signature": "relation_types(relation_type: str | None=None, relation_type_property: str='type', node_label: str | None=None, node_type: str | None=None, node_type_property: str='kind')",
+      "summary": "List distinct relationship types, omitting missing types.",
+      "topic": "indexing"
+    },
+    {
       "examples": [
         {
           "doc": "epistemic",
@@ -1405,6 +1465,20 @@
       "topic": "backends"
     },
     {
+      "examples": [
+        {
+          "doc": "indexing",
+          "example": 1
+        }
+      ],
+      "line": 307,
+      "name": "schema",
+      "returns": "",
+      "signature": "schema(node_label: str | None=None, node_type: str | None=None, relation_type: str | None=None, node_type_property: str='kind', relation_type_property: str='type')",
+      "summary": "Count observed directed (source type, relationship type, target type) patterns.",
+      "topic": "indexing"
+    },
+    {
       "examples": [],
       "line": 1561,
       "name": "serialize_edge_value",
@@ -1457,6 +1531,20 @@
       "signature": "store(value)",
       "summary": "",
       "topic": "quickstart"
+    },
+    {
+      "examples": [
+        {
+          "doc": "indexing",
+          "example": 1
+        }
+      ],
+      "line": 222,
+      "name": "summary",
+      "returns": "",
+      "signature": "summary(details: bool=True, node_label: str | None=None, node_type: str | None=None, relation_type: str | None=None, node_type_property: str='kind', relation_type_property: str='type')",
+      "summary": "Return totals, density, and optional distributions for the current graph.",
+      "topic": "indexing"
     },
     {
       "examples": [],

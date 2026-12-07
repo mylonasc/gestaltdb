@@ -34,8 +34,12 @@ Graph Models and Database
 
 .. automodule:: gestaltdb.graphdb
    :members:
+   :inherited-members:
    :undoc-members:
    :show-inheritance:
+
+.. automodule:: gestaltdb.introspection
+   :members: GraphSummary, GraphSchema, SchemaRow
 
 Temporal Semantics
 ------------------
