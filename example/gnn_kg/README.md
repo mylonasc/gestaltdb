@@ -71,3 +71,9 @@ The training path does not use TensorFlow-GNN `GraphTensor`. It builds `tf_gnns`
 - `n_nodes`, `n_edges`, `n_graphs`: packed graph metadata
 
 The sampler returns NumPy arrays, then `tf.data.Dataset.from_generator` converts them to tensors with an explicit output signature.
+
+## Inspect Embeddings and Sampled Edges
+
+[Notebook 07](../../notebooks/07_tarkg_sampler_engine_tfgnns_training.ipynb) exports the learned lookup matrices with `external_node_ids` and `external_relation_ids` in compact row order. [Notebook 08](../../notebooks/08_tarkg_tf_gnns_inspection.ipynb) checks both maps against the snapshot before using the archive. Old archives without maps must be re-exported from the original training snapshot; a raw checkpoint does not encode the row identities.
+
+The Python batch keeps `edge_ids_global` aligned with `senders`, `receivers`, and `edge_rel_ids`, so you can recover distinct edges even when their triples are identical. Notebook 08 resolves both local and global triples and hydrates node and edge records through the snapshot. Provenance-bearing snapshots reject a mismatched source; array-built snapshots only provide an unverified locator and hydrate current records. A known manifestless PyRex/JSON source requires an explicit `LEGACY_PYREX` opt-in and cannot be used for provenance-bearing snapshots.
