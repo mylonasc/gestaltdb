@@ -14,6 +14,7 @@ GestaltDB automatically indexes node labels and relationship types. Property ind
 - Range bounds are inclusive by default; use `include_start=False` / `include_end=False` for exclusive bounds. Encoded secondary/range keys cannot exceed 511 bytes.
 - Eligible Cypher exact/range predicates use configured candidate indexes; residual expressions are still checked, and not every expression is index-backed.
 - Filtering seed IDs does not restrict subsequent hops. Use `build_sampler_snapshot(node_filter=..., edge_filter=...)` for a property-defined sampled graph, then reuse `SamplerEngine` batches. Build callbacks scan source records, not automatic index pushdown. See the `sampling` topic for policies.
+- To inspect the current graph without Cypher, use `summary()`, `node_labels()`, `node_types()`, `relation_types()`, their corresponding count methods, or `schema()`. Start with `summary(details=False)` for totals without record decoding. Use `schema(relation_type=...)` to narrow a large edge scan; deferred indexes fall back to canonical reads. Node filters on edge-based results apply to both endpoints. Use `node_type_property` and `relation_type_property` to override `kind` and `type` where applicable.
 
 ## Example
 
@@ -36,6 +37,9 @@ with TemporaryDirectory() as tmpdir:
         graph.create_edge_property_index("weight")
         assert {n.get_id for n in graph.nodes_by_label_property_range("Item", "score", 0.5, None)} == {"n2"}
         assert {e.get_id for e in graph.edges_by_type_property_range("LINKS", "weight", 0.7, None)} == {"e1"}
+        assert graph.summary(details=False).node_count == 2
+        assert graph.node_label_counts() == {"Item": 2}
+        assert graph.schema(relation_type="LINKS").rows[0].count == 1
     finally:
         graph.close()
 ```

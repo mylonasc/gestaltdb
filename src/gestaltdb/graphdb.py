@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import pickle
@@ -32,6 +31,7 @@ import datetime
 import struct
 
 from .ingestion import ColumnarIngestionMode, EdgeList, IndexMaintenanceMode, NodeList
+from .introspection import GraphInspectionMixin
 from .epistemic import Claim, ClaimObjectKind, ClaimPolarity, ClaimStatus, claim_statement_id
 from .modal import ACCESSIBILITY_PREDICATES, AccessibilityKind, ModalExpression, ModalOperator, evaluate_modal
 from .rules import (
@@ -171,7 +171,7 @@ def _temporal_writer_lock(path: Path) -> _TemporalWriterLock:
 # Entity/value helpers live in `gestaltdb._graph.entities`; re-exported above.
 
 
-class GraphDB:
+class GraphDB(GraphInspectionMixin):
     """Persistent current-graph records, indexes, queries, and scoped services.
 
     Choose an installed backend and serializer with :meth:`create`; :meth:`open`
