@@ -24,12 +24,18 @@ class SampledBatch:
     senders: np.ndarray
     receivers: np.ndarray
     edge_rel_ids: np.ndarray
+    edge_ids_global: np.ndarray
     positive_src: np.ndarray
     positive_dst: np.ndarray
     positive_rel: np.ndarray
     negative_src: np.ndarray
     negative_dst: np.ndarray
     negative_rel: np.ndarray
+
+    @property
+    def node_ids_global(self) -> np.ndarray:
+        """Expose the node map expected by snapshot inspection helpers."""
+        return self.node_global_ids
 
 
 class SamplerEngineKGNeighborhoodSampler:
@@ -127,6 +133,7 @@ class SamplerEngineKGNeighborhoodSampler:
             senders=batch.senders,
             receivers=batch.receivers,
             edge_rel_ids=batch.edge_relation_ids,
+            edge_ids_global=batch.edge_ids_global,
             positive_src=batch.positives[:, 0].astype(np.int64),
             positive_dst=batch.positives[:, 2].astype(np.int64),
             positive_rel=batch.positives[:, 1].astype(np.int64),
