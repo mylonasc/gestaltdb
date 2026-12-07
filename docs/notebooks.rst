@@ -12,7 +12,9 @@ installed library does not need a repository checkout to use the example below.
 
 Available notebooks include:
 
-- ``01_graphdb_basics.ipynb`` for core node and edge operations.
+- ``01_graphdb_basics.ipynb`` for core node and edge operations, Python graph
+  introspection (``summary()``, label/type counts and ``schema()``) and a first
+  interactive visualization.
 - ``02_loading_large_graph.ipynb`` for bulk graph loading patterns.
 - ``03_property_graph_api.ipynb`` for attributed property graph usage.
 - ``04_typed_path_sampling.ipynb`` for typed traversal and sampling.
