@@ -12,7 +12,7 @@
 
 - **Delivered:** parent [#156](https://github.com/mylonasc/gestaltdb/issues/156), RE-01–RE-27 and all five phase epics are closed. Delivery includes explicitly bounded implementations, experiments and approved defer decisions; it does **not** mean every aspirational native/OWL acceptance criterion is implemented.
 - **Delivered composability:** [#391](https://github.com/mylonasc/gestaltdb/issues/391) and #392–#396 are closed: typed first-witness explanations, selected temporal negation/aggregates, structural validation, explicit inferred Cypher and typed graph mappings. See sections 2–3 for fragment and release boundaries.
-- **Native follow-up:** [#194](https://github.com/mylonasc/gestaltdb/issues/194) remains open for closure reconciliation; actual-adapter measurements and the **defer automatic adoption** decision landed through #450. #451 is closed: HSA-01–HSA-04 and HSA-06, including **1,512 observations / 756 pairs**, are included in this landing. Selective native latency/RSS misses the ordinary-relative goal at every measured point; ordinary stays default.
+- **Native follow-up:** [#194](https://github.com/mylonasc/gestaltdb/issues/194) is closed after closure reconciliation; actual-adapter measurements and the **defer automatic adoption** decision landed through #450. #451 is closed: HSA-01–HSA-04 and HSA-06, including **1,512 observations / 756 pairs**, are included in this landing. Selective native latency/RSS misses the ordinary-relative goal at every measured point; ordinary stays default.
 - **Proposed, not delivered:** weighted/probabilistic semantics #124 and feedback composition #128. Architecture #388 and typing #410 are partially delivered independent programs. Tutorial #273 and CDM #409 are separate documentation/application work.
 - **Activity:** HSA slices and integration/reconciliation PRs through #477 are present in the landing history, including paired acceptance, the #470 main forward-merge, typing-gate fix, tracker reconciliation and final review corrections. #454 and #451 are closed; optional HSA-05 #458 stays open as deferred (not required for closure). No native default or GR disposition is promoted.
 
@@ -28,7 +28,7 @@ No merge, tag, release, issue closure or new feature commitment is authorized by
 | RE-E4 #160 | RE-19–22: interval algebra, range closure, updates/publication and conformance | Closed 2026-10-25 after evidence reconciliation; gap-preserving bounded range workflows delivered. |
 | RE-E5 #161 | RE-23–27: profile gates, experimental EL, context/scale decisions and explanations/checkpoints | Closed 2026-10-25. Experimental/design-gated/deferred outcomes are the deliverables, not full OWL, soft logic or spill. |
 
-Review #200 and dispositions #371/#373/#374 are closed. Parent #156 closed 2026-10-31; its native child graph also includes release-readiness #385. #194 remains independent of completed phase exits.
+Review #200 and dispositions #371/#373/#374 are closed. Parent #156 closed 2026-10-31; its native child graph also includes release-readiness #385. #194 closed 2026-12-08 after closure reconciliation; as before, its native evidence is independent of the completed phase exits.
 
 ## 2. Supported surfaces and composition boundaries
 
@@ -117,7 +117,7 @@ checkout is not retrospective certification of the v0.16.0 wheel's stronger guar
 
 | Issue | State at review | Remaining acceptance / dependency |
 | --- | --- | --- |
-| [#194](https://github.com/mylonasc/gestaltdb/issues/194) | Open; measurements/defer decision merged in #450 | Main now contains the actual-adapter harness and original 18/18 sparse-history 100K plus 36/36 diagnostic dense 10K parity observations. Preserve their original source/host/cache limitations; no raw/assertion-only/full-record substitution or native adoption. Closure reconciliation remains separate from optimization debt #451. Optional, not a #156 blocker. |
+| [#194](https://github.com/mylonasc/gestaltdb/issues/194) | Closed; reconciliation complete (2026-12-08) | Main contains the actual-adapter harness, original 18/18 sparse-history 100K and 36/36 diagnostic dense 10K parity observations, and the **defer automatic native adoption** decision from #450. Preserve their original source/host/cache limitations; no raw/assertion-only/full-record substitution or native adoption. Remaining optimization debt stayed with #451; optional HSA-05 (#458) remains deferred, not a closure requirement. Row retained for roadmap continuity. |
 | [#451](https://github.com/mylonasc/gestaltdb/issues/451) | Closed; HSA-01-04 and HSA-06 delivered, HSA-05 deferred | HSA-01–HSA-04 and HSA-06 are included in the landing. Paired acceptance covers 1K-first, 1K-first+warm, 1K-sparse, 10K-first and 10K-first+warm: **1,512 observations / 756 pairs**, exact parity, all own-mode observed gates pass. Selective native latency/RSS fails the 1.25x ordinary goal at every point. 10K sparse was explicitly scoped out with rationale; rollout recorded; native adoption and optional new-index HSA-05 stay deferred. See planning/reasoning-followthrough/hsa-06-pilot.md; no blanket performance or feature promotion. |
 | [#124](https://github.com/mylonasc/gestaltdb/issues/124) | Open proposal; design-gated | Choose probabilistic, fuzzy **or** importance semantics; prove combination, retraction, convergence and provenance with independent tests and a named user scenario. No silent confidence multiplication. |
 | [#128](https://github.com/mylonasc/gestaltdb/issues/128) | Open composition proposal | Model/task/version provenance, source/world/assertion policy, bounded iterations and leakage controls. Weighted feedback depends on #124; a small deterministic loop need not. Audit export #126 is delivered. |
@@ -442,6 +442,32 @@ bloom/docs extras and openpyxl); all **8** modular documentation examples passed
 Roadmap/original-audit, live GitHub tracking (including open #451), generated Excel
 `--check`, documentation/API drift, Sphinx `-W` and diff checks passed. This validates
 the merged working branch, not a new performance run or an installed-release claim.
+
+### #194 closure reconciliation (2026-12-08)
+
+The merged source and actual-adapter evidence satisfy the original #194 scope;
+the remaining work was record reconciliation, not new implementation. Evidence
+retained unchanged: 18/18 100K sparse-history and 36/36 diagnostic dense 10K
+exact fact/version parity from #450, the dense 100K fixture-construction timeout,
+and the HSA acceptance matrix grown to **1,512 observations / 756 pairs** with
+exact parity throughout. Selective actual-locator latency/RSS remains roughly
+2.0–2.8x ordinary, so the disposition is **defer automatic native adoption** and
+ordinary extraction stays the default. Optional HSA-05 (#458) remains deferred
+and is not a closure requirement, and no native speedup, installed-wheel,
+universal-scale or OS-cold claim is added.
+
+Current-state records were reconciled: the #194 rows in sections 1 and 4 here,
+`planning/reasoning-engine/tracking-status.json`,
+`planning/reasoning-followthrough/native-extraction-acceptance.md`,
+`pipeline-benchmarks.md`, `executor-admission.md`, `storage-demand.md`,
+`temporal-sweep.md` and `hsa-06-pilot.md`; the workbook was regenerated from
+section 7. Dated historical records (`release-readiness.md`, `rc2-review.md`,
+`tracking-audit.md`) keep their original dates and claims. Validation:
+`check_roadmap.py`, offline `check_tracking.py`, `sync_tracker.py --check`,
+`tests/test_reasoning_tracker.py` (19 passed), ruff on the changed tracker files,
+documentation/API drift and `git diff --check` all pass. Live
+`check_tracking.py --github` reported only `state 194: expected closed, live open`
+until the issue itself is closed, which this reconciliation enables.
 
 ### Historical records, not current operating instructions
 

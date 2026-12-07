@@ -1,8 +1,9 @@
 # Temporal active-set event scheduler — #254
 
 Status: scheduler wired into range evaluation. Integration depended on #245
-(done) and #194 measurements (bounded matrix merged; native comparison remains
-separate and untouched). Program identity is enforced by the existing
+(done) and #194 measurements (bounded matrix merged; native comparison recorded
+separately with adoption deferred and untouched here). Program identity is
+enforced by the existing
 generation digest and program-bound reuse contracts, not by a new cache.
 
 Implemented in `reasoning/temporal_sweep.py`; see

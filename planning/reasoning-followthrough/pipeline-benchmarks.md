@@ -1,9 +1,10 @@
 # End-to-end extraction benchmark design — #194
 
 Status: repeated measurement slices plus explicit full-record native claim
-admission delivered; broader native locator/support/publication acceptance stays open. Target:
-`feature/onto-dev-epic-2`. This scope is the remaining measurement checkbox,
-not a takeover of the already merged native-decoding implementation.
+admission and authenticated historical locator admission delivered; #194 is
+closed after closure reconciliation (2026-12-08) with native adoption deferred.
+Target: `feature/onto-dev-epic-2`. This scope is the original measurement
+checkbox, not a takeover of the already merged native-decoding implementation.
 
 ## Experiment matrix
 
@@ -151,8 +152,9 @@ Earlier reports predate subsequent integration hardening as well as the new
 padding/reopen setup; reopening alone has **not** been isolated as the cause.
 
 This slice delivers the reproducible harness and honest bounded/failure evidence,
-not all of #194's larger acceptance. Keep #194 open; rerun the larger authenticated
-matrix after #314, and retain the native-claims/support/publication deferrals.
+not all of #194's larger acceptance. It was one input to that acceptance; later
+slices below and the merged actual-adapter decision closed #194 on 2026-12-08,
+retaining the native-claims/support/publication deferrals.
 
 ### Subsequent grouped-read rerun (#314 / PR #315)
 
@@ -165,7 +167,8 @@ medians were 2.560/4.806 s. Original timeout reports above remain unchanged.
 See [bounded-claim-validation.md](bounded-claim-validation.md) and
 `benchmarks/results/reasoning-314-*.json` for full evidence and memory/cache limits.
 This unblocks the measured authenticated pipeline, not a native claims adapter;
-the remaining #194 integration and workload scopes stay open.
+the remaining #194 integration and workload scopes were subsequently delivered
+and dispositioned below.
 
 ### Actual admitted native source and grouped composition (2026-10-25)
 
@@ -193,9 +196,10 @@ not independent OS-cold/scale/durability certification or all-support provenance
 Full reports and reproduction/limits: `docs/reasoning-native-claims.rst`,
 `benchmarks/results/reasoning-re194-{admitted,grouped}-native-*.json`.
 
-Still separate: authenticated native index-locator source admission (the actual
-index-locator benchmark is not a general source), transactional native source
-capability expansion, oversize rejection measurements and support/publication
-stage accounting. Existing recursive/full-closure parity does not measure all
-these stages. Preserve #194 open until original acceptance and the explicit
-measurement register are reconciled; no automatic adoption/main/release action.
+At that date still separate: authenticated native index-locator source admission
+(the actual index-locator benchmark is not a general source), transactional native
+source capability expansion, oversize rejection measurements and
+support/publication stage accounting. Existing recursive/full-closure parity does
+not measure all these stages. Original acceptance and the explicit measurement
+register were reconciled on 2026-12-08; no automatic adoption/main/release action
+follows.

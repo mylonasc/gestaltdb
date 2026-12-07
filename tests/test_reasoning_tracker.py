@@ -66,7 +66,7 @@ def test_live_tracking_expects_closed_parent_and_release_child(tracker):
     states = tracking.expected_states(snapshot)
     assert states["156"] == "closed"
     assert states["385"] == "closed"
-    assert states["194"] == "open"
+    assert states["194"] == "closed"
     assert all(states[str(n)] == "closed" for n in range(391, 397))
     assert 385 in snapshot["expected_sub_issues"]["156"]
 
