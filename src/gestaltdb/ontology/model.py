@@ -128,6 +128,34 @@ class PropertyChain(_Axiom):
 
 
 @dataclass(frozen=True)
+class PropertyChainN(_Axiom):
+    """Ordered role composition of 2..8 links, in declaration order.
+
+    ``PropertyChainN((p1, ..., pn), r)`` compiles to
+    ``r(X0, Xn) :- p1(X0, X1), ..., pn(X(n-1), Xn)`` with fresh intermediate
+    variables. Step order is significant and repetition is allowed; the legacy
+    two-link ``PropertyChain`` value keeps its own identity.
+    """
+
+    steps: tuple[str, ...]
+    result: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.steps, (tuple, list)):
+            raise OntologyError("chain steps must be a tuple or list")
+        if not 2 <= len(self.steps) <= 8:
+            raise OntologyError("chain steps must contain between 2 and 8 properties")
+        for step in self.steps:
+            _identifier(step, "step")
+            if step == TYPE_PREDICATE:
+                raise OntologyError("rdf:type is reserved for class membership")
+        _identifier(self.result, "result")
+        if self.result == TYPE_PREDICATE:
+            raise OntologyError("rdf:type is reserved for class membership")
+        object.__setattr__(self, "steps", tuple(self.steps))
+
+
+@dataclass(frozen=True)
 class IntersectionSubClassOf(_Axiom):
     """Named conjunction on the left: members share one Horn-safe implication.
 
@@ -183,12 +211,12 @@ class Reflexive(_Axiom):
 Axiom = (
     SubClassOf | SubPropertyOf | EquivalentClasses | EquivalentProperties |
     Domain | Range | InverseOf | Symmetric | Transitive |
-    PropertyChain | IntersectionSubClassOf | UnionSubClassOf | Reflexive
+    PropertyChain | PropertyChainN | IntersectionSubClassOf | UnionSubClassOf | Reflexive
 )
 _SUPPORTED = frozenset({
     SubClassOf, SubPropertyOf, EquivalentClasses, EquivalentProperties,
     Domain, Range, InverseOf, Symmetric, Transitive,
-    PropertyChain, IntersectionSubClassOf, UnionSubClassOf, Reflexive,
+    PropertyChain, PropertyChainN, IntersectionSubClassOf, UnionSubClassOf, Reflexive,
 })
 
 

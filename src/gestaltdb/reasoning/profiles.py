@@ -69,6 +69,8 @@ MATRIX: tuple[ConstructEntry, ...] = tuple(sorted([
          "Transitive closure over the positive fragment with exact origins."),
     _row("property-chain", "entailment", "supported", "ontology.compiler",
          "Two-link typed composition as one Horn rule."),
+    _row("property-chain-n", "entailment", "supported", "ontology.compiler",
+         "Ordered 2..8-link typed composition as one Horn rule with fresh variables."),
     _row("intersection-subclass-left", "entailment", "supported", "ontology.compiler",
          "Named left-side conjunction shares one Horn-safe implication."),
     _row("union-subclass-left", "entailment", "supported", "ontology.compiler",

@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from ..reasoning.model import Atom, Program, Rule, Variable
 from .model import (
     Domain, EquivalentClasses, EquivalentProperties, IntersectionSubClassOf, InverseOf, Ontology,
-    OntologyError, PropertyChain, Range, Reflexive, SubClassOf, SubPropertyOf, Symmetric,
-    Transitive, UnionSubClassOf, TYPE_PREDICATE, _identifier,
+    OntologyError, PropertyChain, PropertyChainN, Range, Reflexive, SubClassOf, SubPropertyOf,
+    Symmetric, Transitive, UnionSubClassOf, TYPE_PREDICATE, _identifier,
 )
 
 
@@ -119,6 +119,11 @@ def compile_ontology(ontology: Ontology) -> CompiledOntology:
             add([Atom(x, axiom.property, y), Atom(y, axiom.property, z)], Atom(x, axiom.property, z))
         elif isinstance(axiom, PropertyChain):
             add([Atom(x, axiom.first, y), Atom(y, axiom.second, z)], Atom(x, axiom.result, z))
+        elif isinstance(axiom, PropertyChainN):
+            variables = [Variable(f"x{index}") for index in range(len(axiom.steps) + 1)]
+            add([Atom(variables[index], step, variables[index + 1])
+                 for index, step in enumerate(axiom.steps)],
+                Atom(variables[0], axiom.result, variables[-1]))
         elif isinstance(axiom, IntersectionSubClassOf):
             add([Atom(x, TYPE_PREDICATE, member) for member in axiom.members],
                 Atom(x, TYPE_PREDICATE, axiom.superclass))

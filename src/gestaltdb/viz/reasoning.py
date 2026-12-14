@@ -664,6 +664,13 @@ def ontology_graph(
             "properties": payload,
         })
 
+    def reify(axiom_id: str, axiom_name: str, statement: str) -> None:
+        node_values[axiom_id] = {
+            "id": axiom_id, "labels": ["axiom"], "shape": "square",
+            "properties": {"kind": "axiom", "axiom": axiom_name,
+                           "statement": statement, "label": statement},
+        }
+
     for axiom in axiom_list:
         name = type(axiom).__name__
         get = lambda field: getattr(axiom, field, None)  # noqa: E731
@@ -717,15 +724,20 @@ def ontology_graph(
             tag(second, "property")
             tag(result, "property")
             axiom_id = str(getattr(axiom, "axiom_id", f"chain:{first}+{second}=>{result}"))
-            node_values[axiom_id] = {
-                "id": axiom_id, "labels": ["axiom"],
-                "shape": "square",
-                "properties": {"kind": "axiom", "axiom": name,
-                               "statement": f"{first} ∘ {second} ⇒ {result}",
-                               "label": f"{first} ∘ {second} ⇒ {result}"},
-            }
+            reify(axiom_id, name, f"{first} ∘ {second} ⇒ {result}")
             add_edge(first, axiom_id, "chainFirst", {"axiom": name})
             add_edge(second, axiom_id, "chainSecond", {"axiom": name})
+            add_edge(axiom_id, result, "chainResult", {"axiom": name})
+        elif name == "PropertyChainN":
+            steps = [str(item) for item in (get("steps") or ())]
+            result = str(get("result"))
+            for step in steps:
+                tag(step, "property")
+            tag(result, "property")
+            axiom_id = str(getattr(axiom, "axiom_id", f"chainn:{'+'.join(steps)}=>{result}"))
+            reify(axiom_id, name, f"{' ∘ '.join(steps)} ⇒ {result}")
+            for index, step in enumerate(steps):
+                add_edge(step, axiom_id, f"chainStep{index}", {"axiom": name})
             add_edge(axiom_id, result, "chainResult", {"axiom": name})
         elif name == "IntersectionSubClassOf":
             members = [str(item) for item in (get("members") or ())]
@@ -734,13 +746,7 @@ def ontology_graph(
                 tag(member, "class")
             tag(sup, "class")
             axiom_id = str(getattr(axiom, "axiom_id", f"intersection:{'+'.join(sorted(members))}=>{sup}"))
-            node_values[axiom_id] = {
-                "id": axiom_id, "labels": ["axiom"],
-                "shape": "square",
-                "properties": {"kind": "axiom", "axiom": name,
-                               "statement": f"{' ⊓ '.join(sorted(members))} ⇒ {sup}",
-                               "label": f"{' ⊓ '.join(sorted(members))} ⇒ {sup}"},
-            }
+            reify(axiom_id, name, f"{' ⊓ '.join(sorted(members))} ⇒ {sup}")
             for member in members:
                 add_edge(member, axiom_id, "intersectionMember", {"axiom": name})
             add_edge(axiom_id, sup, "intersectionImplies", {"axiom": name})
