@@ -93,3 +93,51 @@ def test_ordered_pairs_only():
     for pair in (('p', 'p'), ('q',), ('', 'q')):
         with pytest.raises(ReasoningError):
             ValidationSuite('type', disjoint_properties=[pair])
+
+
+PREFIX = '@prefix owl: <http://www.w3.org/2002/07/owl#> . '
+PROPS = '<urn:p> a owl:ObjectProperty . <urn:q> a owl:ObjectProperty . '
+
+
+def test_imported_validation(graph):
+    pytest.importorskip('rdflib')
+    from gestaltdb.ontology.adapters.rdf import import_rdf, RDFDocument
+    from gestaltdb.reasoning.adapters.signed import evaluate_point
+    from gestaltdb.reasoning.signed import SignedRule, SignedProgram, Denied
+    from gestaltdb.reasoning.typed import TypedAtom, TypedFact
+    declaration = '<urn:p> owl:propertyDisjointWith <urn:q> . '
+    mirror = '<urn:q> owl:propertyDisjointWith <urn:p> . '
+    schema = import_rdf(RDFDocument(PREFIX + declaration + PROPS + mirror), ontology_id='urn:t')
+    assert schema == import_rdf(RDFDocument(PREFIX + PROPS + mirror), ontology_id='urn:t')
+    plain = import_rdf(RDFDocument(PREFIX + PROPS), ontology_id='urn:t')
+    assert schema.compile().revision_id == plain.compile().revision_id
+    assert schema.validation_revision != plain.validation_revision
+    constraint, = schema.property_constraints
+    assert constraint.documents == ('urn:t',)
+    a, b = record(graph, 'urn:p', 'a'), record(graph, 'urn:q', 'b')
+    conflict, = run(graph, schema.validation_suite(), axioms=schema.validation_refs(),
+                    ontology_revision=schema.validation_revision).conflicts
+    assert conflict.axiom.axiom_id == constraint.axiom_id
+    assert {s.version_id for s in conflict.supports} == {a.version_id, b.version_id}
+    with graph.temporal.open_read_view(graph, manifest=graph.manifest, database_id=graph.database_id,
+                                       valid_time=20) as view:
+        program = SignedProgram([SignedRule('review', [Denied(TypedAtom('urn:p', ['trade','instruction']))],
+                                            TypedAtom('flag', ['trade']))])
+        result = evaluate_point(view, program, world='default', selection=ClaimSelection(), limits=ReasoningLimits())
+        assert TypedFact('flag', ['trade']) not in result.result.facts
+
+
+@pytest.mark.parametrize('statement', ['<urn:p> owl:propertyDisjointWith [] .',
+    '<urn:p> owl:propertyDisjointWith "bad" .', '<urn:p> owl:propertyDisjointWith <urn:p> .',
+    '<urn:p> owl:propertyDisjointWith <urn:d> . <urn:d> a owl:DatatypeProperty .',
+    '<urn:x> a owl:AllDisjointProperties .'])
+def test_unsupported_disjoint_forms(statement):
+    pytest.importorskip('rdflib')
+    from gestaltdb.ontology.adapters.rdf import import_rdf, RDFDocument, OntologyError
+    doc = RDFDocument(PREFIX + PROPS + statement)
+    with pytest.raises(OntologyError):
+        import_rdf(doc, ontology_id='urn:t')
+    partial = import_rdf(doc, ontology_id='urn:t', strict=False)
+    assert not partial.complete and partial.diagnostics
+    with pytest.raises(OntologyError):
+        partial.validation_suite()
