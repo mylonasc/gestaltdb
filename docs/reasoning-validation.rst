@@ -23,6 +23,33 @@ certificate beyond the implemented checks.
    assert report.violations[0].kind == "disjoint-members"
    assert report.violations[0].sources == ("disjoint:Cat:Dog",)
 
+Explicit denial premises
+------------------------
+
+Use a signed rule to flag a disputed settlement. A denial binds variables
+like a positive fact. Silence never matches it, even if a separate
+closed-world absence check would succeed. Both reports may coexist.
+
+.. code-block:: python
+
+   from gestaltdb.reasoning.model import Variable, ReasoningLimits
+   from gestaltdb.reasoning.signed import Denied, SignedProgram, SignedRule, evaluate_signed
+   from gestaltdb.reasoning.typed import TypedAtom, TypedFact
+   from gestaltdb.reasoning.validation import Denial
+
+   trade = Variable('trade')
+   premise = Denied(TypedAtom('settled', [trade, 'instruction']))
+   rules = SignedProgram([SignedRule('dispute', [premise], TypedAtom('review', [trade]))])
+   result = evaluate_signed(rules, [Denial('settled', ['T1', 'instruction'])], limits=ReasoningLimits())
+   assert TypedFact('review', ['T1']) in result.facts
+
+For selected base entity claims call ``reasoning.adapters.signed.evaluate_point``
+with a pinned temporal view, signed program, ``world``, ``selection``
+(``ClaimSelection``) and ``limits``. Its ``explain(fact)`` returns a bounded
+first witness and one exact version per recorded input leaf. Check ``truncated``
+before relying on completeness. Reevaluate after withdrawal. This read-only
+profile has positive heads and filters; absence and aggregates stay separate.
+
 What is checked
 ----------------------------------------
 
