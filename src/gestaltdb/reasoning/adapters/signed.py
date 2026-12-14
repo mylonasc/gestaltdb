@@ -43,19 +43,23 @@ def select_point(view: GraphReadView, *, world: str, selection: ClaimSelection,
         if count > source_limits.max_scanned_claims:
             raise ReasoningLimitError('signed extraction exceeded max_scanned_claims')
 
-    supports = []
     with PinnedClaimSource(view, world=world, ontology_revision='signed-point-v1',
                            selection=selection, mapping=ClaimMapping(), limits=source_limits) as source:
-        for polarity, cls in ((ClaimPolarity.POSITIVE, TypedFact), (ClaimPolarity.NEGATIVE, Denial)):
-            for item in source._iter_polarity(polarity, scanned=scanned, cancel=cancel):
-                if len(supports) >= limits.max_input_facts:
-                    raise ReasoningLimitError('signed extraction exceeded max_input_facts')
-                fact = item.fact
-                supports.append(ClaimSupport(cls(fact.predicate, (fact.subject, fact.object)), item.reference_id))
+        supports = _supports_at(source, limits, scanned, cancel)
         check_cancelled(cancel)
         source.verify_source()
-        return PointEvidence(source.provenance, world, selection,
-                             tuple(sorted(supports, key=lambda s: s.version_id)))
+        return PointEvidence(source.provenance, world, selection, supports)
+
+
+def _supports_at(source, limits, scanned, cancel, at=None):
+    supports = []
+    for polarity, cls in ((ClaimPolarity.POSITIVE, TypedFact), (ClaimPolarity.NEGATIVE, Denial)):
+        for item in source._iter_polarity(polarity, scanned=scanned, cancel=cancel, at=at):
+            if len(supports) >= limits.max_input_facts:
+                raise ReasoningLimitError('signed extraction exceeded max_input_facts')
+            fact = item.fact
+            supports.append(ClaimSupport(cls(fact.predicate, (fact.subject, fact.object)), item.reference_id))
+    return tuple(sorted(supports, key=lambda s: s.version_id))
 
 
 @dataclass(frozen=True)
@@ -65,13 +69,17 @@ class PointResult:
 
     def explain(self, fact: TypedFact, *, max_nodes: int = 1000) -> tuple[SignedExplanation, tuple[ClaimSupport, ...]]:
         """Return the trace and one deterministic version per recorded input leaf."""
-        trace = self.result.explain(fact, max_nodes=max_nodes)
-        leaves = {n.fact for n in trace.nodes if n.rule_id is None}
-        chosen = {}
-        for support in self.evidence.supports:
-            if support.fact in leaves:
-                chosen.setdefault(support.fact, support)
-        return trace, tuple(chosen.values())
+        return _explain(self.result, self.evidence.supports, fact, max_nodes)
+
+
+def _explain(result, supports, fact, max_nodes):
+    trace = result.explain(fact, max_nodes=max_nodes)
+    leaves = {n.fact for n in trace.nodes if n.rule_id is None}
+    chosen = {}
+    for support in supports:
+        if support.fact in leaves:
+            chosen.setdefault(support.fact, support)
+    return trace, tuple(chosen.values())
 
 
 def evaluate_point(view: GraphReadView, program: SignedProgram, *, world: str,

@@ -50,6 +50,21 @@ first witness and one exact version per recorded input leaf. Check ``truncated``
 before relying on completeness. Reevaluate after withdrawal. This read-only
 profile has positive heads and filters; absence and aggregates stay separate.
 
+Signed range replay
+-------------------
+
+``gestaltdb.reasoning.adapters.signed_range.evaluate_signed_range`` accepts
+the same pinned view and signed program as ``evaluate_point``, plus a finite
+exclusive ``end_us``. The view's valid time is the inclusive start; its
+system horizon applies throughout. ``answer.intervals(fact)`` coalesces
+adjacent truth intervals and preserves gaps. Inspect ``answer.segments``
+for each elementary span (including empty ones), its selected ``supports``
+and ``segment.explain(fact)``. A change of supporting version can leave the
+truth interval intact. This profile recomputes at each historical validity
+boundary. ``ReasoningLimits`` apply per point; ``RangeSourceLimits`` bound
+the whole request, counting selected version memberships across segments
+and retained positive facts per segment against ``max_supports`` cumulatively.
+
 Pinned conflict evidence
 ------------------------
 
@@ -104,10 +119,9 @@ and disjointness pairs — no instance data is read, and anonymous constructions
 are out of scope. Full SHACL-style shapes, satisfiability beyond disjointness
 closure, probabilistic combination and classical explosion are explicitly
 deferred; the report vocabulary stays within the five implemented checks and
-fails closed on anything else. Ground ``Denial`` values are validation inputs,
-not polarity-aware rule premises: missing positive evidence cannot satisfy a
-denied premise. Generic rules support positive atoms and explicitly scoped
-absence, not signed-denial premises. Datatype shape/constraint checking is not
+fails closed on anything else. Ground ``Denial`` values are also inputs to
+the separate signed profile. Ordinary generic rules support positive atoms
+and explicitly scoped absence. Datatype shape/constraint checking is not
 provided by this suite; strict ``Literal`` construction is a separate contract.
 
 Measured cost
