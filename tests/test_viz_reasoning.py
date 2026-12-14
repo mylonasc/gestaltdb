@@ -37,10 +37,10 @@ from gestaltdb.viz.ir import VizCapExceededError
 from gestaltdb.viz.reasoning import (
     claim_explanation_graph,
     inference_audit_graph,
-    ontology_graph,
     proof_explanation_graph,
     support_set_graph,
 )
+from gestaltdb.viz.ontology_ir import ontology_graph
 from tests.test_temporal_as_of import _MetadataStore
 
 

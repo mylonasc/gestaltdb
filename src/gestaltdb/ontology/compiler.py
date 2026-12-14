@@ -6,9 +6,10 @@ from dataclasses import dataclass
 
 from ..reasoning.model import Atom, Program, Rule, Variable
 from .model import (
-    Domain, EquivalentClasses, EquivalentProperties, IntersectionSubClassOf, InverseOf, Ontology,
-    OntologyError, PropertyChain, PropertyChainN, Range, Reflexive, SubClassOf, SubPropertyOf,
-    Symmetric, Transitive, UnionSubClassOf, TYPE_PREDICATE, _identifier,
+    ClassifyFromSelf, ClassifyFromValue, Domain, EquivalentClasses, EquivalentProperties,
+    IntersectionSubClassOf, InverseOf, Ontology, OntologyError, OnlyRestriction, PropertyChain,
+    PropertyChainN, Range, Reflexive, SelfRestriction, SubClassOf, SubPropertyOf, Symmetric,
+    Transitive, UnionSubClassOf, ValueRestriction, TYPE_PREDICATE, _identifier,
 )
 
 
@@ -133,6 +134,17 @@ def compile_ontology(ontology: Ontology) -> CompiledOntology:
                     Atom(x, TYPE_PREDICATE, axiom.superclass), f"union-{index}")
         elif isinstance(axiom, Reflexive):
             add([Atom(x, TYPE_PREDICATE, axiom.scope)], Atom(x, axiom.property, x))
+        elif isinstance(axiom, OnlyRestriction):
+            add([Atom(x, TYPE_PREDICATE, axiom.subclass), Atom(x, axiom.property, y)],
+                Atom(y, TYPE_PREDICATE, axiom.filler_class))
+        elif isinstance(axiom, ValueRestriction):
+            add([Atom(x, TYPE_PREDICATE, axiom.subclass)], Atom(x, axiom.property, axiom.value))
+        elif isinstance(axiom, SelfRestriction):
+            add([Atom(x, TYPE_PREDICATE, axiom.scope)], Atom(x, axiom.property, x))
+        elif isinstance(axiom, ClassifyFromValue):
+            add([Atom(x, axiom.property, axiom.value)], Atom(x, TYPE_PREDICATE, axiom.class_id))
+        elif isinstance(axiom, ClassifyFromSelf):
+            add([Atom(x, axiom.property, x)], Atom(x, TYPE_PREDICATE, axiom.class_id))
         else:
             # Ontology validation is strict; retain a fail-closed guard if the
             # model's supported set is expanded without compiler support.

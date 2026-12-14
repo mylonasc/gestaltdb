@@ -90,7 +90,9 @@ The compiler supports subclass/subproperty, named equivalence, domain/range,
 inverse, symmetric and transitive properties, ordered property chains of two to
 eight links (``PropertyChain`` stays the binary value; ``PropertyChainN``
 compiles longer ordered compositions as one rule), left-side
-class conjunction/disjunction and scoped reflexivity. It is the selected
+class conjunction/disjunction, scoped reflexivity and named universal, value
+and self subclass restrictions, whose converse classification directions are
+separate explicit ``ClassifyFromValue``/``ClassifyFromSelf`` axioms. It is the selected
 ``gestalt-core-v1`` fragment, **not full RDFS/OWL**. Equality, datatype reasoning,
 disjointness, existential generation and negation are not compiled by this
 fragment. Separate equality, validation and typed-rule APIs have their own

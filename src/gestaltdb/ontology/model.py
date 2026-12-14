@@ -208,15 +208,91 @@ class Reflexive(_Axiom):
     _property_fields: ClassVar[tuple[str, ...]] = ("property",)
 
 
+@dataclass(frozen=True)
+class OnlyRestriction(_Axiom):
+    """Named allValuesFrom direction: ``T(x,S) AND P(x,y) -> T(y,D)``.
+
+    Classifies existing fillers of members of ``subclass``; it never
+    generates a filler for a member that has none.
+    """
+
+    subclass: str
+    property: str
+    filler_class: str
+    _property_fields: ClassVar[tuple[str, ...]] = ("property",)
+
+
+@dataclass(frozen=True)
+class ValueRestriction(_Axiom):
+    """Named hasValue direction: ``T(x,S) -> P(x,value)``.
+
+    The value is a named entity constant; literal-typed values stay in the
+    typed evaluation layer and are not compiled here.
+    """
+
+    subclass: str
+    property: str
+    value: str
+    _property_fields: ClassVar[tuple[str, ...]] = ("property",)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.value == TYPE_PREDICATE:
+            raise OntologyError("rdf:type is reserved for class membership")
+
+
+@dataclass(frozen=True)
+class SelfRestriction(_Axiom):
+    """Named hasSelf direction: ``T(x,S) -> P(x,x)`` for members of ``scope``."""
+
+    scope: str
+    property: str
+    _property_fields: ClassVar[tuple[str, ...]] = ("property",)
+
+
+@dataclass(frozen=True)
+class ClassifyFromValue(_Axiom):
+    """Explicit converse of ``ValueRestriction``: ``P(x,value) -> T(x,C)``.
+
+    The reverse classification direction is only active when this axiom is
+    declared; a ``ValueRestriction`` never implies it.
+    """
+
+    class_id: str
+    property: str
+    value: str
+    _property_fields: ClassVar[tuple[str, ...]] = ("property",)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.value == TYPE_PREDICATE:
+            raise OntologyError("rdf:type is reserved for class membership")
+
+
+@dataclass(frozen=True)
+class ClassifyFromSelf(_Axiom):
+    """Explicit converse of ``SelfRestriction``: ``P(x,x) -> T(x,C)``.
+
+    Only observed self edges classify; an edge between distinct individuals
+    never does.
+    """
+
+    class_id: str
+    property: str
+    _property_fields: ClassVar[tuple[str, ...]] = ("property",)
+
+
 Axiom = (
     SubClassOf | SubPropertyOf | EquivalentClasses | EquivalentProperties |
     Domain | Range | InverseOf | Symmetric | Transitive |
-    PropertyChain | PropertyChainN | IntersectionSubClassOf | UnionSubClassOf | Reflexive
+    PropertyChain | PropertyChainN | IntersectionSubClassOf | UnionSubClassOf | Reflexive |
+    OnlyRestriction | ValueRestriction | SelfRestriction | ClassifyFromValue | ClassifyFromSelf
 )
 _SUPPORTED = frozenset({
     SubClassOf, SubPropertyOf, EquivalentClasses, EquivalentProperties,
     Domain, Range, InverseOf, Symmetric, Transitive,
     PropertyChain, PropertyChainN, IntersectionSubClassOf, UnionSubClassOf, Reflexive,
+    OnlyRestriction, ValueRestriction, SelfRestriction, ClassifyFromValue, ClassifyFromSelf,
 })
 
 

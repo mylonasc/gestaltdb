@@ -56,17 +56,20 @@ def test_model_axioms_all_have_supported_rows():
     from gestaltdb.ontology.model import Axiom
 
     union_members = Axiom.__args__
-    assert len(union_members) == 14
+    assert len(union_members) == 19
     names = {item.__name__ for item in union_members}
     assert names == {"SubClassOf", "SubPropertyOf", "EquivalentClasses", "EquivalentProperties",
                      "Domain", "Range", "InverseOf", "Symmetric", "Transitive",
                      "PropertyChain", "PropertyChainN", "IntersectionSubClassOf",
-                     "UnionSubClassOf", "Reflexive"}
+                     "UnionSubClassOf", "Reflexive", "OnlyRestriction", "ValueRestriction",
+                     "SelfRestriction", "ClassifyFromValue", "ClassifyFromSelf"}
     rows = {item.name for item in MATRIX if item.role == "entailment"}
     assert rows == {"subclass", "subproperty", "equivalent-classes", "equivalent-properties",
                     "domain", "range", "inverse", "symmetric", "transitive",
                     "property-chain", "property-chain-n", "intersection-subclass-left",
-                    "union-subclass-left", "scoped-reflexivity"}
+                    "union-subclass-left", "scoped-reflexivity", "universal-restriction",
+                    "value-restriction", "self-restriction", "classify-from-value",
+                    "classify-from-self"}
 
 
 def test_supported_entailment_spot_check_with_exact_origins():
