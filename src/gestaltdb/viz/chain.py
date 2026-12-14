@@ -17,9 +17,9 @@ from .reasoning import (
     _binary_fact_id,
     claim_explanation_graph,
     inference_audit_graph,
-    ontology_graph,
     proof_explanation_graph,
 )
+from .ontology_ir import ontology_graph
 
 def _explanation_statements(explanation: Any) -> dict[str, dict[str, set[str]]]:
     """Map explanation node IDs to their subject/object/predicate terms.
