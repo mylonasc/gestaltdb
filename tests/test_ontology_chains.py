@@ -219,8 +219,8 @@ def test_rdf_chain_intersection_union_and_reflexive_rejection():
 
 
 @pytest.mark.parametrize("statement,match", [
-    ("ex:p owl:propertyChainAxiom ( ex:q ) .", "exactly two"),
-    ("ex:p owl:propertyChainAxiom ( ex:q ex:r ex:s ) .", "exactly two"),
+    ("ex:p owl:propertyChainAxiom ( ex:q ) .", "two to eight"),
+    ("ex:p owl:propertyChainAxiom ( ex:q1 ex:q2 ex:q3 ex:q4 ex:q5 ex:q6 ex:q7 ex:q8 ex:q9 ) .", "two to eight"),
     ("ex:A rdfs:subClassOf [ owl:unionOf ( ex:B ex:C ) ] .", "disjunctive superclass"),
     ("ex:p a owl:ReflexiveProperty .", "unscoped reflexivity"),
     ("[ owl:intersectionOf ( ex:A ) ] rdfs:subClassOf ex:C .", "at least two"),
