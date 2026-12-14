@@ -54,3 +54,42 @@ def test_supplied_axiom_revision(graph):
     assert run(graph, suite, axioms=(ref,), ontology_revision='revision').conflicts[0].axiom == ref
     with pytest.raises(ProvenanceMismatchError):
         run(graph, suite, axioms=(ref,), ontology_revision='other')
+
+
+def test_disjoint_properties(graph):
+    left = record(graph, 'settledUnder', 'a')
+    record(graph, 'cancelledUnder', 'b', world='alternate')
+    pair = ('cancelledUnder', 'settledUnder')
+    suite = ValidationSuite('type', disjoint_properties=[pair, pair[::-1]])
+    assert not run(graph, suite).conflicts
+    right = record(graph, 'cancelledUnder', 'b')
+    ref = AxiomRef('disjoint-properties', pair, 'constraint', 'revision')
+    result = run(graph, suite, axioms=(ref,), ontology_revision='revision')
+    conflict, = result.conflicts
+    assert conflict.axiom == ref
+    assert {s.version_id for s in conflict.supports} == {left.version_id, right.version_id}
+    assert result.provenance.commit_horizon == right.commit_id
+
+
+def test_ordered_pairs_only():
+    from gestaltdb.reasoning.model import ReasoningError, ReasoningCancelledError
+    from gestaltdb.reasoning.typed import TypedFact
+    from gestaltdb.reasoning.terms import Literal
+    from gestaltdb.reasoning.validation import validate
+    suite = ValidationSuite('type', disjoint_properties=[('q','p'), ('p','q')])
+    assert suite.digest == ValidationSuite('type', disjoint_properties=[('p','q')]).digest
+    facts = [TypedFact('p', ['a','b']), TypedFact('q', ['b','a']), TypedFact('q', ['a','c'])]
+    assert validate(facts, suite).clean
+    facts.append(TypedFact('q', ['a','b']))
+    report = validate(facts, suite)
+    assert report == validate(reversed(facts * 2), suite)
+    assert report.violations[0].facts == (facts[0], facts[-1])
+    assert validate(facts, suite, max_violations=1).truncated
+    with pytest.raises(ReasoningCancelledError):
+        validate(facts, suite, cancel=lambda: True)
+    for args in (['a'], ['a', Literal('integer', 1)]):
+        with pytest.raises(ReasoningError):
+            validate([TypedFact('p', args)], suite)
+    for pair in (('p', 'p'), ('q',), ('', 'q')):
+        with pytest.raises(ReasoningError):
+            ValidationSuite('type', disjoint_properties=[pair])
