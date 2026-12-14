@@ -94,7 +94,6 @@ def test_docs_validation_remains_and_pr_builds_do_not_queue_behind_deployment():
     assert "sphinx-build -W" in text
     assert "check_docs.py" in checks
     assert "check_roadmap.py" in checks
-    assert "sync_tracker.py --check" in checks
     assert "check_tracking.py\n" in checks
     assert "pytest" not in checks and "sphinx-build" not in checks and "python -m build" not in checks
     assert "pip install -e" not in checks
@@ -104,8 +103,8 @@ def test_docs_validation_remains_and_pr_builds_do_not_queue_behind_deployment():
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 def test_planning_changes_do_not_build_sphinx_but_do_validate_references(event):
-    changed = ["EPIC_REASONING_ENGINE.md", "gestaltdb_reasoning_feature_tracker.xlsx",
-               "planning/reasoning-engine/roadmap.json", "AGENTS.md", "EXAMPLES.md"]
+    changed = ["EPIC_REASONING_ENGINE.md", "planning/reasoning-engine/roadmap.json",
+               "AGENTS.md", "EXAMPLES.md"]
     assert not _selected("docs.yml", changed, event)
     assert _selected("documentation-checks.yml", changed, event)
     assert not _selected("docs.yml", ["README.md", "notebooks/example.ipynb"], event)
