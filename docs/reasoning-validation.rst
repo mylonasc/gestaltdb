@@ -71,6 +71,10 @@ What is checked
   disjoint classes. Membership reads the suite's explicit membership predicate
   (callers validating ontology closures pass the same predicate the compiler
   emits); no vocabulary is assumed.
+- **Disjoint object properties**: ``disjoint_properties=[('P', 'Q')]``
+  reports a conflict for ``P(a,b)`` and ``Q(a,b)``. The pair of property
+  names is symmetric; the endpoints are ordered. Selected predicates must
+  have two entity arguments. A conflict does not create a denial.
 - **Reflexive loops**: ``P(x, x)`` facts on properties declared
   irreflexive.
 - **Functional conflicts**: two facts sharing subject and predicate with
@@ -99,7 +103,7 @@ classes (``find_unsatisfiable``) are a static schema check over subclass edges
 and disjointness pairs — no instance data is read, and anonymous constructions
 are out of scope. Full SHACL-style shapes, satisfiability beyond disjointness
 closure, probabilistic combination and classical explosion are explicitly
-deferred; the report vocabulary stays within the four implemented checks and
+deferred; the report vocabulary stays within the five implemented checks and
 fails closed on anything else. Ground ``Denial`` values are validation inputs,
 not polarity-aware rule premises: missing positive evidence cannot satisfy a
 denied premise. Generic rules support positive atoms and explicitly scoped

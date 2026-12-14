@@ -51,6 +51,7 @@ class ConflictReport:
 
 def _axiom_index(suite, refs, revision):
     constraints = {('disjoint-members', pair) for pair in suite.disjoint}
+    constraints.update(('disjoint-properties', pair) for pair in suite.disjoint_properties)
     constraints.update(('reflexive-loop', (p,)) for p in suite.irreflexive)
     constraints.update(('functional-conflict', (p,)) for p in suite.functional)
     index = {}
@@ -99,6 +100,8 @@ def validate_point(view: GraphReadView, suite: ValidationSuite, *, world: str,
             keys.append(Denial(first.predicate, first.values))
         elif violation.kind == 'disjoint-members':
             terms = tuple(sorted(f.values[1] for f in keys))
+        elif violation.kind == 'disjoint-properties':
+            terms = tuple(sorted(f.predicate for f in keys))
         supports = tuple(s for key in keys for s in refs[key][:max_supports_per_fact])
         truncated = any(len(refs[key]) > max_supports_per_fact for key in keys)
         conflicts.append(Conflict(violation, supports, truncated, index.get((violation.kind, terms))))
