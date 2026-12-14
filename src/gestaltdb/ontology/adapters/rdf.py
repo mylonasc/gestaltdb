@@ -14,9 +14,11 @@ from urllib.parse import urlsplit
 from ..compiler import compile_ontology
 from ..model import (
     Domain, EquivalentClasses, EquivalentProperties, IntersectionSubClassOf, InverseOf, Ontology,
-    OntologyError, PropertyChain, Range, Reflexive, SubClassOf, SubPropertyOf, Symmetric, Transitive,
-    UnionSubClassOf, _digest,
+    OntologyError, OnlyRestriction, PropertyChain, PropertyChainN, Range, Reflexive, SelfRestriction,
+    SubClassOf, SubPropertyOf, Symmetric, Transitive, UnionSubClassOf, ValueRestriction, _digest,
 )
+from ...reasoning.equality import FunctionalProperty
+from ...reasoning.identity import HasKey, InverseFunctionalProperty
 
 
 _FORMATS = {"turtle", "nt", "xml"}
@@ -24,6 +26,14 @@ _RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 _RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 _OWL = "http://www.w3.org/2002/07/owl#"
 _XSD = "http://www.w3.org/2001/XMLSchema#"
+
+
+def _declaration_signature(declaration) -> list:
+    """Canonical, JSON-stable signature for an identity declaration."""
+    kind = type(declaration).__name__
+    if kind == "HasKey":
+        return [kind, declaration.class_name, list(declaration.properties)]
+    return [kind, declaration.property]
 
 
 @dataclass(frozen=True)
@@ -70,12 +80,15 @@ class RDFImportResult:
     resolved_imports: tuple[str, ...]
     annotation_count: int
     property_constraints: tuple[DisjointProperties, ...] = ()
+    identity_declarations: tuple[InverseFunctionalProperty | FunctionalProperty | HasKey, ...] = ()
 
     @property
     def validation_revision(self) -> str:
-        """Identify the entailment ontology plus the separate validation axioms."""
+        """Identify the entailment ontology plus validation and identity constraints."""
         return _digest(['rdf-validation-v1', self.ontology.revision_id,
-                        [c.axiom_id for c in self.property_constraints]])
+                        [c.axiom_id for c in self.property_constraints],
+                        [_digest(['rdf-identity-v1', _declaration_signature(d)])
+                         for d in self.identity_declarations]])
 
     def validation_suite(self):
         from ...reasoning.validation import ValidationSuite
@@ -114,8 +127,15 @@ def import_rdf(
     imports: Mapping[str, RDFDocument] | None = None,
     strict: bool = True, limits: RDFImportLimits = RDFImportLimits(),
 ) -> RDFImportResult:
-    """Import named entailment axioms and separate property-disjointness constraints.
+    """Import named entailment axioms plus validation and identity declarations.
 
+    Entailment axioms include named subclass/subproperty forms, chains of two
+    to eight links and blank-node ``owl:Restriction`` superclass nodes with
+    exactly one ``owl:onProperty`` and one of ``allValuesFrom``, ``hasValue``
+    (named IRI) or ``hasSelf "true"``. Functional/inverse-functional
+    declarations on declared object properties and ``owl:hasKey`` collections
+    are returned as explicit ``identity_declarations``, never as entailment
+    axioms.
     ``ontology_id`` is an absolute base IRI. ``imports`` is a caller-supplied
     in-memory resolver, not a URL loader. Permissive mode reports incompleteness.
     Limits count cumulative document bytes and parser add attempts, even duplicates.
@@ -136,6 +156,9 @@ def import_rdf(
     counters = {"bytes": 0, "triples": 0, "unsupported": 0, "annotations": 0}
     diagnostics, axioms, resolved = [], [], set()
     object_properties = set()
+    declared_classes = set()
+    identity_types: dict = {}
+    key_declarations: dict = {}
     disjoint = {}
 
     def unsupported(message):
@@ -222,7 +245,8 @@ def import_rdf(
         chain_subjects: set = set()
         for s, p, o in sorted(graph, key=lambda triple: tuple(str(value) for value in triple)):
             predicate = str(p)
-            if predicate not in (_OWL + "intersectionOf", _OWL + "unionOf", _OWL + "propertyChainAxiom"):
+            if predicate not in (_OWL + "intersectionOf", _OWL + "unionOf",
+                                 _OWL + "propertyChainAxiom", _OWL + "hasKey"):
                 continue
             try:
                 if predicate in (_OWL + "intersectionOf", _OWL + "unionOf"):
@@ -235,16 +259,67 @@ def import_rdf(
                         raise OntologyError("class collections require at least two members")
                     constructs[s] = ("intersection" if predicate.endswith("intersectionOf") else "union", members)
                     continue
+                if predicate == _OWL + "hasKey":
+                    if isinstance(s, rdflib.BNode):
+                        raise OntologyError("owl:hasKey subjects must be named classes")
+                    members = [named(term) for term in read_list(o, "key collection")]
+                    if not members:
+                        raise OntologyError("keys require at least one property")
+                    if len(set(members)) != len(members):
+                        raise OntologyError("key properties must be distinct")
+                    key_declarations.setdefault((named(s), tuple(members)), set()).add(iri)
+                    continue
                 if s in constructs:
                     raise OntologyError("duplicate property chain definition")
                 props = [named(term) for term in read_list(o, "property chain")]
-                if len(props) != 2:
-                    raise OntologyError("property chains must combine exactly two properties")
+                if not 2 <= len(props) <= 8:
+                    raise OntologyError("property chains must combine two to eight properties")
                 subject = named(s)
                 if subject in chain_subjects:
                     raise OntologyError("duplicate property chain definition")
                 chain_subjects.add(subject)
-                axioms.append(PropertyChain(props[0], props[1], subject))
+                if len(props) == 2:
+                    axioms.append(PropertyChain(props[0], props[1], subject))
+                else:
+                    axioms.append(PropertyChainN(tuple(props), subject))
+            except OntologyError as exc:
+                if strict:
+                    raise
+                unsupported(str(exc))
+        restriction_defs: dict = {}
+        for s, p, o in sorted(graph, key=lambda triple: tuple(str(value) for value in triple)):
+            predicate = str(p)
+            if predicate == _RDF + "type" and str(o) == _OWL + "Restriction":
+                if isinstance(s, rdflib.BNode):
+                    restriction_defs.setdefault(s, {})["marked"] = True
+                continue
+            if predicate not in (_OWL + "onProperty", _OWL + "someValuesFrom",
+                                 _OWL + "allValuesFrom", _OWL + "hasValue", _OWL + "hasSelf"):
+                continue
+            definition = restriction_defs.setdefault(s, {})
+            try:
+                if not isinstance(s, rdflib.BNode):
+                    raise OntologyError("restriction facets require blank node subjects")
+                if predicate == _OWL + "onProperty":
+                    if "property" in definition:
+                        raise OntologyError("restriction requires exactly one owl:onProperty")
+                    definition["property"] = named(o)
+                elif predicate == _OWL + "someValuesFrom":
+                    raise OntologyError("someValuesFrom has an existential head outside positive Horn")
+                elif predicate in (_OWL + "allValuesFrom", _OWL + "hasValue"):
+                    facet = "allValuesFrom" if predicate.endswith("allValuesFrom") else "hasValue"
+                    if any(k in definition for k in ("allValuesFrom", "hasValue", "hasSelf")):
+                        raise OntologyError("restriction must declare exactly one of allValuesFrom, hasValue or hasSelf")
+                    if facet == "hasValue" and not isinstance(o, rdflib.URIRef):
+                        raise OntologyError("hasValue requires a named individual IRI")
+                    definition[facet] = named(o)
+                else:
+                    if any(k in definition for k in ("allValuesFrom", "hasValue", "hasSelf")):
+                        raise OntologyError("restriction must declare exactly one of allValuesFrom, hasValue or hasSelf")
+                    if not (isinstance(o, rdflib.Literal) and o.datatype == rdflib.URIRef(_XSD + "boolean")
+                            and o.value is True):
+                        raise OntologyError('hasSelf requires "true"^^xsd:boolean')
+                    definition["hasSelf"] = True
             except OntologyError as exc:
                 if strict:
                     raise
@@ -252,7 +327,11 @@ def import_rdf(
         for s, p, o in sorted(graph, key=lambda triple: tuple(str(value) for value in triple)):
             predicate, value = str(p), str(o)
             if predicate in (_RDF + "first", _RDF + "rest",
-                             _OWL + "intersectionOf", _OWL + "unionOf", _OWL + "propertyChainAxiom"):
+                             _OWL + "intersectionOf", _OWL + "unionOf", _OWL + "propertyChainAxiom",
+                             _OWL + "hasKey", _OWL + "onProperty", _OWL + "someValuesFrom",
+                             _OWL + "allValuesFrom", _OWL + "hasValue", _OWL + "hasSelf"):
+                continue
+            if predicate == _RDF + "type" and value == _OWL + "Restriction":
                 continue
             if predicate in annotation_predicates:
                 counters["annotations"] += 1
@@ -277,29 +356,55 @@ def import_rdf(
                     axioms.append(binary[predicate](named(s), named(o)))
                 elif predicate == _RDFS + "subClassOf" and isinstance(s, rdflib.BNode):
                     construct = constructs.get(s)
-                    if construct is None:
-                        raise OntologyError(f"unsupported blank subject: {s.n3()}")
-                    used_constructs.add(s)
-                    members = construct[1]
-                    if construct[0] == "intersection":
-                        axioms.append(IntersectionSubClassOf(tuple(members), named(o)))
-                    else:
-                        axioms.append(UnionSubClassOf(tuple(members), named(o)))
+                    if construct is not None:
+                        used_constructs.add(s)
+                        members = construct[1]
+                        if construct[0] == "intersection":
+                            axioms.append(IntersectionSubClassOf(tuple(members), named(o)))
+                        else:
+                            axioms.append(UnionSubClassOf(tuple(members), named(o)))
+                        continue
+                    if s in restriction_defs:
+                        raise OntologyError("restriction nodes must be the superclass of a named class "
+                                           "in this profile")
+                    raise OntologyError(f"unsupported blank subject: {s.n3()}")
                 elif predicate == _RDFS + "subClassOf" and isinstance(o, rdflib.BNode):
                     construct = constructs.get(o)
-                    if construct is None:
+                    if construct is not None:
+                        used_constructs.add(o)
+                        if construct[0] == "intersection":
+                            axioms.extend(SubClassOf(named(s), member) for member in construct[1])
+                        else:
+                            raise OntologyError("disjunctive superclass is not Horn; union belongs on the left")
+                        continue
+                    restriction = restriction_defs.get(o)
+                    if restriction is None:
                         raise OntologyError(f"unsupported blank superclass: {o.n3()}")
                     used_constructs.add(o)
-                    if construct[0] == "intersection":
-                        axioms.extend(SubClassOf(named(s), member) for member in construct[1])
+                    if not restriction.get("marked"):
+                        raise OntologyError("restriction nodes must be typed owl:Restriction")
+                    fillers = [kind for kind in ("allValuesFrom", "hasValue", "hasSelf") if kind in restriction]
+                    if "property" not in restriction or len(fillers) != 1:
+                        raise OntologyError("restriction requires exactly one owl:onProperty "
+                                           "and exactly one of allValuesFrom, hasValue or hasSelf")
+                    subject_class, prop = named(s), restriction["property"]
+                    if fillers[0] == "allValuesFrom":
+                        axioms.append(OnlyRestriction(subject_class, prop, restriction["allValuesFrom"]))
+                    elif fillers[0] == "hasValue":
+                        axioms.append(ValueRestriction(subject_class, prop, restriction["hasValue"]))
                     else:
-                        raise OntologyError("disjunctive superclass is not Horn; union belongs on the left")
+                        axioms.append(SelfRestriction(subject_class, prop))
                 elif predicate in binary:
                     axioms.append(binary[predicate](named(s), named(o)))
                 elif predicate == _RDF + "type" and value in {_OWL + "TransitiveProperty", _OWL + "SymmetricProperty"}:
                     axioms.append((Transitive if value == _OWL + "TransitiveProperty" else Symmetric)(named(s)))
                 elif predicate == _RDF + "type" and value == _OWL + "ReflexiveProperty":
                     raise OntologyError("unscoped reflexivity is not supported; declare an explicit scoped form")
+                elif predicate == _RDF + "type" and value in {_OWL + "FunctionalProperty",
+                                                              _OWL + "InverseFunctionalProperty"}:
+                    declared_property = named(s)
+                    identity_types.setdefault(declared_property, set()).add(
+                        "functional" if value == _OWL + "FunctionalProperty" else "inverse")
                 elif predicate == _RDF + "type" and value in declarations:
                     if value == _OWL + 'ObjectProperty':
                         if not isinstance(o, rdflib.URIRef):
@@ -308,7 +413,10 @@ def import_rdf(
                     elif isinstance(s, rdflib.BNode) and s in constructs:
                         used_constructs.add(s)
                     else:
-                        named(s)
+                        if value in (_OWL + "Class", _RDFS + "Class"):
+                            declared_classes.add(named(s))
+                        else:
+                            named(s)
                 else:
                     unsupported(f"unsupported RDF statement: {s.n3()} {p.n3()} {o.n3()}")
             except OntologyError as exc:
@@ -319,6 +427,29 @@ def import_rdf(
         for leftover in sorted(constructs, key=str):
             if leftover not in used_constructs:
                 unsupported(f"unused class collection: {leftover.n3()}")
+        for leftover in sorted(restriction_defs, key=str):
+            if leftover not in used_constructs:
+                unsupported(f"unused restriction node: {leftover.n3()}")
+    identity_declarations: list = []
+    for prop, kinds in sorted(identity_types.items()):
+        if prop not in object_properties:
+            unsupported(f"functional property declarations require a declared owl:ObjectProperty IRI: {prop}")
+            continue
+        if "inverse" in kinds:
+            identity_declarations.append(InverseFunctionalProperty(prop))
+        if "functional" in kinds:
+            identity_declarations.append(FunctionalProperty(prop))
+    for (class_iri, members), _origins in sorted(key_declarations.items()):
+        if class_iri not in declared_classes:
+            unsupported(f"owl:hasKey requires a declared class: {class_iri}")
+            continue
+        missing = [prop for prop in members if prop not in object_properties]
+        if missing:
+            unsupported(f"owl:hasKey requires declared owl:ObjectProperty components: {', '.join(missing)}")
+            continue
+        identity_declarations.append(HasKey(class_iri, members))
+    identity_declarations = sorted(set(identity_declarations),
+                                   key=lambda d: str(_declaration_signature(d)))
     constraints = []
     for pair, origins in sorted(disjoint.items()):
         if not object_properties.issuperset(pair):
@@ -326,4 +457,5 @@ def import_rdf(
             continue
         constraints.append(DisjointProperties(pair, tuple(sorted(origins))))
     return RDFImportResult(Ontology(ontology_id, axioms), counters["unsupported"], tuple(diagnostics),
-                           tuple(sorted(resolved)), counters["annotations"], tuple(constraints))
+                           tuple(sorted(resolved)), counters["annotations"], tuple(constraints),
+                           tuple(identity_declarations))

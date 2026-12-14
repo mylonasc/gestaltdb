@@ -1,11 +1,18 @@
 import socket
 import pytest
 
-from gestaltdb.ontology import Domain, OntologyError, SubClassOf, Symmetric, Transitive
+from gestaltdb.ontology import (
+    Domain, OntologyError, OnlyRestriction, PropertyChainN, SelfRestriction, SubClassOf,
+    Symmetric, Transitive, ValueRestriction,
+)
 from gestaltdb.ontology.adapters.rdf import RDFDocument, RDFImportLimits, import_rdf
+from gestaltdb.reasoning.equality import EqualityScope, FunctionalProperty, SameAs
+from gestaltdb.reasoning.identity import HasKey, InverseFunctionalProperty, resolve
+from gestaltdb.reasoning.typed import TypedFact
 
 pytest.importorskip("rdflib")
 PREFIX = '@prefix ex: <urn:ex:> . @prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . '
+XSD = '@prefix xsd: <http://www.w3.org/2001/XMLSchema#> . '
 
 
 def test_named_axioms_annotations_and_stable_iris():
@@ -60,3 +67,88 @@ def test_nt_xml_and_no_unsafe_parser_plugins():
             import_rdf(RDFDocument(data, "xml"), ontology_id="urn:test")
     with pytest.raises(OntologyError):
         RDFDocument('{}', "json-ld")
+
+
+IDENTITY_DOC = PREFIX + XSD + (
+    'ex:Company a owl:Class . ex:Person a owl:Class . ex:Location a owl:Class . '
+    'ex:registry a owl:ObjectProperty . ex:number a owl:ObjectProperty . '
+    'ex:lei a owl:ObjectProperty, owl:InverseFunctionalProperty . '
+    'ex:website a owl:ObjectProperty, owl:FunctionalProperty . '
+    'ex:locatedIn a owl:ObjectProperty . ex:registeredIn a owl:ObjectProperty . ex:parent a owl:ObjectProperty . '
+    'ex:Company owl:hasKey ( ex:registry ex:number ) . '
+    'ex:ancestor owl:propertyChainAxiom ( ex:parent ex:parent ex:parent ) . '
+    'ex:Person rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:locatedIn; owl:allValuesFrom ex:Location ] . '
+    'ex:Company rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:registeredIn; owl:hasValue ex:EU ] . '
+    'ex:Location rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:parent; owl:hasSelf "true"^^xsd:boolean ] .'
+)
+
+
+def test_identity_declarations_keys_chains_and_restrictions_import_separately():
+    result = import_rdf(RDFDocument(IDENTITY_DOC), ontology_id="urn:test")
+    assert result.complete
+    assert result.identity_declarations == (
+        FunctionalProperty('urn:ex:website'),
+        HasKey('urn:ex:Company', ('urn:ex:number', 'urn:ex:registry')),
+        InverseFunctionalProperty('urn:ex:lei'),
+    )
+    assert {
+        PropertyChainN(('urn:ex:parent', 'urn:ex:parent', 'urn:ex:parent'), 'urn:ex:ancestor'),
+        OnlyRestriction('urn:ex:Person', 'urn:ex:locatedIn', 'urn:ex:Location'),
+        ValueRestriction('urn:ex:Company', 'urn:ex:registeredIn', 'urn:ex:EU'),
+        SelfRestriction('urn:ex:Location', 'urn:ex:parent'),
+    } <= set(result.ontology.axioms)
+    assert result.compile().revision_id == result.ontology.revision_id
+
+
+def test_duplicate_identity_declarations_canonicalize_and_move_validation_revision():
+    plain = import_rdf(RDFDocument(PREFIX + 'ex:A rdfs:subClassOf ex:B .'), ontology_id="urn:test")
+    once = import_rdf(RDFDocument(PREFIX + 'ex:q a owl:ObjectProperty, owl:InverseFunctionalProperty . '
+                                  'ex:A rdfs:subClassOf ex:B .'), ontology_id="urn:test")
+    twice = import_rdf(RDFDocument(PREFIX + 'ex:q a owl:ObjectProperty . ex:q a owl:InverseFunctionalProperty . '
+                                   'ex:q a owl:InverseFunctionalProperty . ex:A rdfs:subClassOf ex:B .'),
+                       ontology_id="urn:test")
+    assert once.identity_declarations == twice.identity_declarations == (InverseFunctionalProperty('urn:ex:q'),)
+    assert once.validation_revision == twice.validation_revision
+    assert once.validation_revision != plain.validation_revision
+
+
+@pytest.mark.parametrize("statement,match", [
+    ('ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:someValuesFrom ex:B ] .', 'existential head'),
+    ('ex:A rdfs:subClassOf [ a owl:Restriction; owl:allValuesFrom ex:B ] .', 'exactly one owl:onProperty'),
+    ('ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:onProperty ex:q; owl:allValuesFrom ex:B ] .',
+     'exactly one owl:onProperty'),
+    ('ex:A rdfs:subClassOf [ owl:onProperty ex:p; owl:allValuesFrom ex:B ] .', 'typed owl:Restriction'),
+    ('ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:allValuesFrom ex:B; owl:hasValue ex:c ] .',
+     'exactly one of allValuesFrom'),
+    ('ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:hasValue "x" ] .', 'named individual IRI'),
+    ('ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:hasSelf "false"^^xsd:boolean ] .', 'hasSelf'),
+    ('ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:allValuesFrom owl:Thing ] .', 'builtin vocabulary'),
+    ('[ a owl:Restriction; owl:onProperty ex:p; owl:allValuesFrom ex:B ] rdfs:subClassOf ex:A .', 'superclass of a named class'),
+    ('[ a owl:Restriction; owl:onProperty ex:p; owl:allValuesFrom ex:B ] .', 'unused restriction node'),
+])
+def test_malformed_restriction_forms_fail_closed(statement, match):
+    with pytest.raises(OntologyError, match=match):
+        import_rdf(RDFDocument(PREFIX + XSD + statement), ontology_id="urn:test")
+
+
+@pytest.mark.parametrize("statement,match", [
+    ('[] owl:hasKey ( ex:p ) .', 'named classes'),
+    ('ex:Company owl:hasKey ( ex:p ) .', 'requires a declared class'),
+    ('ex:Company a owl:Class . ex:Company owl:hasKey ( ex:p ) .', 'declared owl:ObjectProperty components'),
+    ('ex:Company a owl:Class . ex:p a owl:ObjectProperty . ex:Company owl:hasKey ( ex:p ex:p ) .', 'distinct'),
+    ('ex:Company a owl:Class . ex:Company owl:hasKey () .', 'at least one property'),
+    ('ex:p a owl:FunctionalProperty .', 'declared owl:ObjectProperty IRI'),
+])
+def test_malformed_identity_declarations_fail_closed(statement, match):
+    with pytest.raises(OntologyError, match=match):
+        import_rdf(RDFDocument(PREFIX + statement), ontology_id="urn:test")
+
+
+def test_imported_inverse_functional_declaration_drives_resolution():
+    result = import_rdf(RDFDocument(PREFIX + 'ex:lei a owl:ObjectProperty, owl:InverseFunctionalProperty .'),
+                        ontology_id="urn:test")
+    assert result.identity_declarations == (InverseFunctionalProperty('urn:ex:lei'),)
+    facts = [TypedFact('urn:ex:lei', (x, 'ID')) for x in 'ab']
+    report = resolve(facts, result.identity_declarations, scope=EqualityScope('snapshot'))
+    assert report.matches and report.matches[0].link == SameAs('a', 'b')
+    assert not report.inferred
