@@ -15,7 +15,7 @@ from ..compiler import compile_ontology
 from ..model import (
     Domain, EquivalentClasses, EquivalentProperties, IntersectionSubClassOf, InverseOf, Ontology,
     OntologyError, PropertyChain, Range, Reflexive, SubClassOf, SubPropertyOf, Symmetric, Transitive,
-    UnionSubClassOf,
+    UnionSubClassOf, _digest,
 )
 
 
@@ -51,12 +51,49 @@ class RDFImportLimits:
 
 
 @dataclass(frozen=True)
+class DisjointProperties:
+    """Canonical validation pair and the RDF documents asserting it."""
+
+    pair: tuple[str, str]
+    documents: tuple[str, ...]
+
+    @property
+    def axiom_id(self) -> str:
+        return _digest(['propertyDisjointWith-v1', self.pair])
+
+
+@dataclass(frozen=True)
 class RDFImportResult:
     ontology: Ontology
     unsupported_count: int
     diagnostics: tuple[str, ...]
     resolved_imports: tuple[str, ...]
     annotation_count: int
+    property_constraints: tuple[DisjointProperties, ...] = ()
+
+    @property
+    def validation_revision(self) -> str:
+        """Identify the entailment ontology plus the separate validation axioms."""
+        return _digest(['rdf-validation-v1', self.ontology.revision_id,
+                        [c.axiom_id for c in self.property_constraints]])
+
+    def validation_suite(self):
+        from ...reasoning.validation import ValidationSuite
+        from ..model import TYPE_PREDICATE
+
+        if not self.complete:
+            raise OntologyError('validation requires a complete RDF import')
+        return ValidationSuite(TYPE_PREDICATE, disjoint_properties=tuple(
+            c.pair for c in self.property_constraints))
+
+    def validation_refs(self):
+        from ...reasoning.adapters.conflicts import AxiomRef
+
+        if not self.complete:
+            raise OntologyError('validation requires a complete RDF import')
+        revision = self.validation_revision
+        return tuple(AxiomRef('disjoint-properties', c.pair, c.axiom_id, revision)
+                     for c in self.property_constraints)
 
     @property
     def complete(self):
@@ -77,7 +114,7 @@ def import_rdf(
     imports: Mapping[str, RDFDocument] | None = None,
     strict: bool = True, limits: RDFImportLimits = RDFImportLimits(),
 ) -> RDFImportResult:
-    """Import the thirteen named axiom forms; unsupported logic fails by default.
+    """Import named entailment axioms and separate property-disjointness constraints.
 
     ``ontology_id`` is an absolute base IRI. ``imports`` is a caller-supplied
     in-memory resolver, not a URL loader. Permissive mode reports incompleteness.
@@ -98,6 +135,8 @@ def import_rdf(
 
     counters = {"bytes": 0, "triples": 0, "unsupported": 0, "annotations": 0}
     diagnostics, axioms, resolved = [], [], set()
+    object_properties = set()
+    disjoint = {}
 
     def unsupported(message):
         counters["unsupported"] += 1
@@ -229,7 +268,12 @@ def import_rdf(
                     pending.append((value, resolver[value]))
                 continue
             try:
-                if predicate in binary and not isinstance(s, rdflib.BNode) and not isinstance(o, rdflib.BNode):
+                if predicate == _OWL + 'propertyDisjointWith':
+                    pair = tuple(sorted((named(s), named(o))))
+                    if pair[0] == pair[1]:
+                        raise OntologyError('disjoint properties must be distinct')
+                    disjoint.setdefault(pair, set()).add(iri)
+                elif predicate in binary and not isinstance(s, rdflib.BNode) and not isinstance(o, rdflib.BNode):
                     axioms.append(binary[predicate](named(s), named(o)))
                 elif predicate == _RDFS + "subClassOf" and isinstance(s, rdflib.BNode):
                     construct = constructs.get(s)
@@ -257,7 +301,11 @@ def import_rdf(
                 elif predicate == _RDF + "type" and value == _OWL + "ReflexiveProperty":
                     raise OntologyError("unscoped reflexivity is not supported; declare an explicit scoped form")
                 elif predicate == _RDF + "type" and value in declarations:
-                    if isinstance(s, rdflib.BNode) and s in constructs:
+                    if value == _OWL + 'ObjectProperty':
+                        if not isinstance(o, rdflib.URIRef):
+                            raise OntologyError('expected named object property declaration')
+                        object_properties.add(named(s))
+                    elif isinstance(s, rdflib.BNode) and s in constructs:
                         used_constructs.add(s)
                     else:
                         named(s)
@@ -271,5 +319,11 @@ def import_rdf(
         for leftover in sorted(constructs, key=str):
             if leftover not in used_constructs:
                 unsupported(f"unused class collection: {leftover.n3()}")
+    constraints = []
+    for pair, origins in sorted(disjoint.items()):
+        if not object_properties.issuperset(pair):
+            unsupported(f'propertyDisjointWith requires two declared owl:ObjectProperty IRIs: {pair}')
+            continue
+        constraints.append(DisjointProperties(pair, tuple(sorted(origins))))
     return RDFImportResult(Ontology(ontology_id, axioms), counters["unsupported"], tuple(diagnostics),
-                           tuple(sorted(resolved)), counters["annotations"])
+                           tuple(sorted(resolved)), counters["annotations"], tuple(constraints))
