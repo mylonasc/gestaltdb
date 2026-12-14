@@ -8,13 +8,13 @@ fragment, not full RDFS or OWL support. No graph catalog is read or changed.
 from .compiler import CompiledOntology, CompiledSchemaCache, RuleOrigin, compile_ontology
 from .model import (
     Domain, EquivalentClasses, EquivalentProperties, IntersectionSubClassOf, InverseOf, Ontology,
-    OntologyError, PROFILE, PropertyChain, Range, Reflexive, SubClassOf, SubPropertyOf, Symmetric,
-    Transitive, UnionSubClassOf, TYPE_PREDICATE,
+    OntologyError, PROFILE, PropertyChain, PropertyChainN, Range, Reflexive, SubClassOf,
+    SubPropertyOf, Symmetric, Transitive, UnionSubClassOf, TYPE_PREDICATE,
 )
 
 __all__ = [
     "CompiledOntology", "CompiledSchemaCache", "RuleOrigin", "compile_ontology", "Ontology", "OntologyError",
     "PROFILE", "TYPE_PREDICATE", "SubClassOf", "SubPropertyOf", "EquivalentClasses",
     "EquivalentProperties", "Domain", "Range", "InverseOf", "Symmetric", "Transitive",
-    "PropertyChain", "IntersectionSubClassOf", "UnionSubClassOf", "Reflexive",
+    "PropertyChain", "PropertyChainN", "IntersectionSubClassOf", "UnionSubClassOf", "Reflexive",
 ]
