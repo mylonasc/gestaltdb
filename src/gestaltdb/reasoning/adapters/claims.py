@@ -280,12 +280,14 @@ class PinnedClaimSource:
     def iter_evidence(self) -> Iterator[Evidence]:
         yield from self._iter_polarity(ClaimPolarity.POSITIVE)
 
-    def _iter_polarity(self, polarity: ClaimPolarity, *, scanned=None, cancel=None) -> Iterator[Evidence]:
+    def _iter_polarity(self, polarity: ClaimPolarity, *, scanned=None, cancel=None,
+                       at: TemporalInstant | None = None) -> Iterator[Evidence]:
         from ..model import check_cancelled
 
         self.verify_source()
+        instant = self._time if at is None else at
         iterator = iter(self._pinned.iter_claims_as_of(
-            valid_time=self._time, world=self.context.world,
+            valid_time=instant, world=self.context.world,
             polarity=polarity, object_kind=ClaimObjectKind.ENTITY,
         ))
         count = 0
@@ -307,7 +309,7 @@ class PinnedClaimSource:
             claim = version.claim
             if (isinstance(version.commit_id, bool) or not isinstance(version.commit_id, int)
                     or not 0 < version.commit_id <= self._provenance.commit_horizon
-                    or not version.valid.contains(self._time) or version.logical_id != claim.claim_id
+                    or not version.valid.contains(instant) or version.logical_id != claim.claim_id
                     or version.operation not in (VersionOperation.ASSERT, VersionOperation.CORRECT)
                     or claim.world != self.context.world or claim.polarity is not polarity
                     or claim.object_kind is not ClaimObjectKind.ENTITY):

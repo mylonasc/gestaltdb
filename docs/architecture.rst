@@ -382,8 +382,10 @@ costs (:doc:`performance`). Applications choose synchronization points and handl
 explicit rebuilds when incremental operations do not apply.
 
 Conflict-tolerant evidence and truth maintenance preserve supported conclusions;
-they do not automatically resolve contradictions. Broader OWL coverage,
-signed-denial premises, datatype shapes, and reusable TBox closure remain gated
+they do not automatically resolve contradictions. Explicit denial premises
+are available in read-only signed typed rules at a point or over a finite
+range (:doc:`reasoning-validation`). Broader OWL coverage,
+datatype shapes and reusable TBox closure remain gated
 or deferred (:doc:`reasoning-profiles`). External frameworks perform model
 training. Weighted-rule semantics and an automated neuro-symbolic loop are not
 provided. Operational guarantees follow the selected backend and documented

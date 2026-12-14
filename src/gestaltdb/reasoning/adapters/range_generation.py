@@ -134,6 +134,26 @@ class RangeReasoningResult:
                 raise ReasoningError(f"{name} must be a non-negative integer")
 
 
+def _history_segments(view, source, bounds, check):
+    """Cut at every version boundary, including withdrawals and corrections."""
+    cuts = {source.valid_start_us, source.valid_end_us}
+    history = 0
+    for version in view.iter_claim_versions():
+        check()
+        history += 1
+        if history > bounds.max_history_versions:
+            raise ReasoningLimitError("range extraction exceeded max_history_versions")
+        if not isinstance(version, ClaimVersion) or not 0 < version.commit_id <= source.commit_horizon:
+            raise ProvenanceMismatchError("invalid pinned historical claim version")
+        for instant in (version.valid.start, version.valid.end):
+            if instant is not None and source.valid_start_us < instant.epoch_microseconds < source.valid_end_us:
+                cuts.add(instant.epoch_microseconds)
+                if len(cuts) - 1 > bounds.max_segments:
+                    raise ReasoningLimitError("range extraction exceeded max_segments")
+    ordered = sorted(cuts)
+    return history, tuple(Interval(a, b) for a, b in zip(ordered, ordered[1:]))
+
+
 class _RangeSource:
     def __init__(self, view, program, catalog, world, selection, mapping, start, end, bounds, cancel):
         if type(view) is not GraphReadView or not isinstance(view.provenance, ReadViewProvenance):
@@ -176,22 +196,7 @@ class _RangeSource:
         self.check(authenticate=True)
         p, identity = self.binding.provenance, self.binding.identity
         source, bounds = identity.source, self.bounds
-        cuts = {source.valid_start_us, source.valid_end_us}
-        history = 0
-        for version in self.view.iter_claim_versions():
-            self.check()
-            history += 1
-            if history > bounds.max_history_versions:
-                raise ReasoningLimitError("range extraction exceeded max_history_versions")
-            if not isinstance(version, ClaimVersion) or not 0 < version.commit_id <= p.commit_horizon:
-                raise ProvenanceMismatchError("invalid pinned historical claim version")
-            for instant in (version.valid.start, version.valid.end):
-                if instant is not None and source.valid_start_us < instant.epoch_microseconds < source.valid_end_us:
-                    cuts.add(instant.epoch_microseconds)
-                    if len(cuts) - 1 > bounds.max_segments:
-                        raise ReasoningLimitError("range extraction exceeded max_segments")
-        ordered = sorted(cuts)
-        segments = tuple(Interval(a, b) for a, b in zip(ordered, ordered[1:]))
+        history, segments = _history_segments(self.view, source, bounds, self.check)
         found, scanned = {}, 0
         for segment in segments:
             self.check()
