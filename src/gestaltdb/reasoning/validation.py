@@ -196,14 +196,15 @@ def validate(facts: Iterable[TypedFact], suite: ValidationSuite, *,
             check_cancelled(cancel)
         if fact.predicate == suite.membership and len(fact.values) == 2 and isinstance(fact.values[1], str):
             members.setdefault(fact.values[0], set()).add(fact.values[1])
+    asserted = set(ordered) if suite.denials else set()
     for denial in suite.denials:
-        for fact in ordered:
-            if fact.predicate == denial.predicate and fact.values == denial.values:
-                truncated = _emit(violations, max_violations, Violation(
-                    "denied-positive", (fact,),
-                    (f"denial:{denial.predicate}",),
-                    f"positive fact contradicts an explicit denial of {denial.predicate}"))
-                break
+        check_cancelled(cancel)
+        fact = TypedFact(denial.predicate, denial.values)
+        if fact in asserted:
+            truncated = _emit(violations, max_violations, Violation(
+                "denied-positive", (fact,),
+                (f"denial:{denial.predicate}",),
+                f"positive fact contradicts an explicit denial of {denial.predicate}"))
         if truncated:
             return ValidationReport(tuple(violations), True, len(ordered))
     for left, right in suite.disjoint:

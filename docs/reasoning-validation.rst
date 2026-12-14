@@ -50,6 +50,17 @@ first witness and one exact version per recorded input leaf. Check ``truncated``
 before relying on completeness. Reevaluate after withdrawal. This read-only
 profile has positive heads and filters; absence and aggregates stay separate.
 
+Pinned conflict evidence
+------------------------
+
+``reasoning.adapters.conflicts.validate_point`` selects direct entity claims
+of both signs from a view matching ``expected_provenance``. Supply a suite
+without external denials. Each conflict retains up to ``max_supports_per_fact``
+selected version IDs per signed fact. Check ``conflict.truncated`` for omitted
+supports and ``report.truncated`` for the violation cap. Optional ``AxiomRef``
+bindings match constraint kind, canonical terms and ``ontology_revision``;
+these are caller metadata, separate from the verified database evidence.
+
 What is checked
 ----------------------------------------
 
