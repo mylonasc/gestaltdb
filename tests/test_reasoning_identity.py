@@ -43,3 +43,22 @@ def test_keys():
         resolve(rows, [key], scope=scope, max_work=2*len(rows)+2)
     with pytest.raises(ReasoningError):
         HasKey('Company', [])
+
+
+def test_distinct_fillers():
+    from gestaltdb.reasoning.identity import count_fillers
+    from gestaltdb.reasoning.structural import CardinalityBound
+    from gestaltdb.reasoning.equality import SameAs
+    facts = [TypedFact('type', [x,'Account']) for x in 'ac'] + [
+        TypedFact('owner', ['a','x']), TypedFact('owner', ['b','y'])]
+    mapping = resolve(facts, [], links=[SameAs('a','b'), SameAs('x','y')], scope=scope).mapping
+    bound = CardinalityBound('Account','owner',1,1)
+    def counts(pin):
+        return count_fillers(facts, bound, mapping, scope=pin, closed_classes=('Account',))
+    a,c = counts(scope)
+    assert a.count == 1 and not a.violated and len(a.evidence) == 3
+    assert c.count == 0 and c.violated
+    facts.append(TypedFact('owner', ['a', Literal('text','x')]))
+    assert counts(scope)[0].violated
+    with pytest.raises(ReasoningError):
+        counts(EqualityScope('other'))

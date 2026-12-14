@@ -8,6 +8,7 @@ from .equality import (CanonicalMapping, DifferentFrom, EqualityScope, Functiona
                        SameAs, canonicalize)
 from .model import ReasoningError, ReasoningLimitError, _text, check_cancelled
 from .typed import TypedFact, _sort_key
+from .structural import CardinalityBound
 
 
 @dataclass(frozen=True)
@@ -165,3 +166,51 @@ def resolve(facts: Iterable[TypedFact], declarations: Iterable[Declaration], *,
         if not infer or not found:
             return Resolution(mapping, tuple(witnesses), infer)
         edges.update(match.link for match in found)
+
+
+@dataclass(frozen=True)
+class FillerCount:
+    subject: str
+    count: int
+    violated: bool
+    evidence: tuple[TypedFact, ...]
+
+
+def count_fillers(facts: Iterable[TypedFact], bound: CardinalityBound, mapping: CanonicalMapping,
+                  *, scope: EqualityScope, closed_classes: tuple[str, ...], membership: str = 'type',
+                  max_rows: int = 100_000, cancel=None) -> tuple[FillerCount, ...]:
+    """Observed distinct fillers for explicitly complete class members, modulo known aliases."""
+    if not isinstance(mapping, CanonicalMapping) or scope != mapping.scope:
+        raise ReasoningError('equality scope mismatch')
+    if not isinstance(bound, CardinalityBound) or not isinstance(closed_classes, (tuple, list)) or bound.class_name not in closed_classes:
+        raise ReasoningError('explicit closed class required')
+    _text(membership, 'membership')
+    if membership == bound.predicate or type(max_rows) is not int or max_rows < 1:
+        raise ReasoningError('invalid count policy')
+    rep = {m: r for r, members in mapping.classes for m in members}
+    members, values, evidence = set(), {}, {}
+    for i, f in enumerate(facts):
+        check_cancelled(cancel)
+        if i >= max_rows:
+            raise ReasoningLimitError('count exceeded max_rows')
+        if not isinstance(f, TypedFact):
+            raise ReasoningError('expected TypedFact')
+        if f.predicate not in (membership, bound.predicate):
+            continue
+        if len(f.values) != 2 or not isinstance(f.values[0], str):
+            raise ReasoningError('expected binary property with an entity subject')
+        subject, value = f.values
+        root = rep.get(subject, subject)
+        if f.predicate == membership:
+            if value != bound.class_name:
+                continue
+            members.add(root)
+        else:
+            values.setdefault(root, set()).add(rep.get(value, value) if isinstance(value, str) else value)
+        evidence.setdefault(root, set()).add(f)
+    results = []
+    for root in sorted(members):
+        n = len(values.get(root, ()))
+        bad = n < bound.min_count or (bound.max_count is not None and n > bound.max_count)
+        results.append(FillerCount(root, n, bad, tuple(sorted(evidence[root], key=_sort_key))))
+    return tuple(results)
