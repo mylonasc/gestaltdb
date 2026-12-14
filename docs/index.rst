@@ -34,6 +34,8 @@ Choose a capability
      - :doc:`claims-introduction`, :doc:`stored-rules`, :doc:`modal-epistemic`
    * - Classify entities using semantic axioms
      - :doc:`ontology`
+   * - Reconcile counterparties across feeds and explain corrections
+     - :doc:`counterparty-reconciliation`
    * - Apply Datalog rules, literals, negation or aggregates
      - :doc:`reasoning-introduction`, :doc:`reasoning-typed-tutorial`, :doc:`reasoning-typed`, :doc:`reasoning-negation`
    * - Compute when conclusions hold
@@ -131,6 +133,7 @@ benchmarks are separated from the first-run path.
    reasoning-demand
    reasoning-validation
    reasoning-equality
+   counterparty-reconciliation
 
 .. toctree::
    :maxdepth: 1

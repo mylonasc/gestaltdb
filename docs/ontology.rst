@@ -169,7 +169,9 @@ closed. Duplicate declarations canonicalize to one entry, and the report's
 one changes the validation-context identity used by pinned checks. The values
 are the same ``FunctionalProperty``/``InverseFunctionalProperty``/``HasKey``
 declarations consumed by ``gestaltdb.reasoning.identity.resolve``; importing
-them never merges or rewrites stored entities.
+them never merges or rewrites stored entities. :doc:`counterparty-reconciliation`
+shows these declarations composing with chain conclusions, observed counts and
+historical replay.
 
 Sampling and Cypher type hierarchies
 ------------------------------------

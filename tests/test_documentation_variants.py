@@ -59,7 +59,8 @@ def test_documentation_tab(spec, variant, tmp_path, monkeypatch):
     if variant["codec"] in {"messagepack", "protobuf"}:
         pytest.importorskip("msgpack" if variant["codec"] == "messagepack" else "google.protobuf")
     for extra in spec["extras"]:
-        pytest.importorskip({"arrow": "pyarrow", "polars": "polars", "networkx": "networkx"}[extra])
+        pytest.importorskip({"arrow": "pyarrow", "polars": "polars", "networkx": "networkx",
+                             "rdf": "rdflib"}[extra])
     monkeypatch.chdir(tmp_path)
     exec(compile(variant["code"], spec["id"], "exec"), {})
     assert not list(tmp_path.iterdir()), "A standalone tab should clean its disposable stores/artifacts"
