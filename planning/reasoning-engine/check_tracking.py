@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from sync_tracker import load_review
+from review_register import load_review
 
 
 def load():
