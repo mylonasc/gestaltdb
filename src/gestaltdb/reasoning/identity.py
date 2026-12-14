@@ -18,7 +18,27 @@ class InverseFunctionalProperty:
         _text(self.property, 'property')
 
 
-Declaration = FunctionalProperty | InverseFunctionalProperty
+@dataclass(frozen=True)
+class HasKey:
+    """Named members sharing at least one entity value per key component."""
+
+    class_name: str
+    properties: tuple[str, ...]
+    membership: str = 'type'
+
+    def __post_init__(self):
+        _text(self.class_name, 'class')
+        _text(self.membership, 'membership')
+        if not isinstance(self.properties, (tuple, list)) or not 1 <= len(self.properties) <= 64:
+            raise ReasoningError('expected 1..64 key properties')
+        for p in self.properties:
+            _text(p, 'key property')
+        if self.membership in self.properties or len(set(self.properties)) != len(self.properties):
+            raise ReasoningError('expected distinct non-membership key properties')
+        object.__setattr__(self, 'properties', tuple(sorted(self.properties)))
+
+
+Declaration = FunctionalProperty | InverseFunctionalProperty | HasKey
 
 
 @dataclass(frozen=True)
@@ -42,7 +62,51 @@ def _pair(fact):
     return fact.values
 
 
+def _keys(rule, facts, rep, tick):
+    members = {}
+    components = {p: {} for p in rule.properties}
+    for fact in facts:
+        tick()
+        if fact.predicate == rule.membership:
+            entity, name = _pair(fact)
+            if name == rule.class_name:
+                members.setdefault(rep[entity], fact)
+        elif fact.predicate in components:
+            entity, value = _pair(fact)
+            bucket = components[fact.predicate].setdefault(rep[entity], {})
+            bucket.setdefault(rep[value], fact)
+    # Generate pairs on one component and test the rest, without a value product.
+    buckets = {}
+    for entity in sorted(members):
+        for value in components[rule.properties[0]].get(entity, {}):
+            buckets.setdefault(value, []).append(entity)
+    seen = set()
+    for group in buckets.values():
+        for i, a in enumerate(group):
+            for b in group[i+1:]:
+                tick()
+                if (a,b) in seen:
+                    continue
+                evidence = [members[a], members[b]]
+                for index in components.values():
+                    tick()
+                    left, right = index.get(a, {}), index.get(b, {})
+                    for v in left:
+                        tick()
+                        if v in right:
+                            evidence.extend((left[v], right[v]))
+                            break
+                    else:
+                        break
+                else:
+                    seen.add((a,b))
+                    yield SameAs(a,b), tuple(evidence)
+
+
 def _matches(declaration, facts, rep, tick):
+    if isinstance(declaration, HasKey):
+        yield from _keys(declaration, facts, rep, tick)
+        return
     inverse = isinstance(declaration, InverseFunctionalProperty)
     groups = {}
     for fact in facts:
