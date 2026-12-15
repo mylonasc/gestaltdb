@@ -156,6 +156,7 @@ def import_rdf(
     counters = {"bytes": 0, "triples": 0, "unsupported": 0, "annotations": 0}
     diagnostics, axioms, resolved = [], [], set()
     object_properties = set()
+    non_object_properties = set()
     declared_classes = set()
     identity_types: dict = {}
     key_declarations: dict = {}
@@ -400,6 +401,10 @@ def import_rdf(
                     axioms.append((Transitive if value == _OWL + "TransitiveProperty" else Symmetric)(named(s)))
                 elif predicate == _RDF + "type" and value == _OWL + "ReflexiveProperty":
                     raise OntologyError("unscoped reflexivity is not supported; declare an explicit scoped form")
+                elif (predicate == _RDF + "type" and isinstance(o, rdflib.URIRef)
+                      and value in {_OWL + "DatatypeProperty", _OWL + "AnnotationProperty"}):
+                    non_object_properties.add(named(s))
+                    raise OntologyError(f"unsupported property kind: {value}")
                 elif predicate == _RDF + "type" and value in {_OWL + "FunctionalProperty",
                                                               _OWL + "InverseFunctionalProperty"}:
                     declared_property = named(s)
@@ -452,7 +457,7 @@ def import_rdf(
                                    key=lambda d: str(_declaration_signature(d)))
     constraints = []
     for pair, origins in sorted(disjoint.items()):
-        if not object_properties.issuperset(pair):
+        if not object_properties.issuperset(pair) or non_object_properties.intersection(pair):
             unsupported(f'propertyDisjointWith requires two declared owl:ObjectProperty IRIs: {pair}')
             continue
         constraints.append(DisjointProperties(pair, tuple(sorted(origins))))

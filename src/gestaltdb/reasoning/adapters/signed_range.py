@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+from ...epistemic import ClaimObjectKind
 from ...readview import GraphReadView, ProvenanceMismatchError
 from ...temporal import TemporalInstant
 from ..generation import TemporalRangeSourceIdentity
@@ -86,7 +87,17 @@ def evaluate_signed_range(view: GraphReadView, program: SignedProgram, *, end_us
             check_cancelled(cancel)
             pinned._check_binding()
 
-        _, spans = _history_segments(pinned._pinned, source, source_limits, check)
+        # These fields are part of the stable claim ID. Do not filter on
+        # provenance here: a correction can change whether a winner is derived.
+        agents = None if selection.agents is None else frozenset(selection.agents)
+        sources = None if selection.sources is None else frozenset(selection.sources)
+
+        def selects_claim(claim):
+            return (claim.world == world and claim.object_kind is ClaimObjectKind.ENTITY
+                    and (agents is None or claim.agent in agents)
+                    and (sources is None or claim.source in sources))
+
+        _, spans = _history_segments(pinned._pinned, source, source_limits, check, selects_claim=selects_claim)
         segments = []
         for span in spans:
             check()

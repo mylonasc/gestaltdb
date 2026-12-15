@@ -60,8 +60,10 @@ system horizon applies throughout. ``answer.intervals(fact)`` coalesces
 adjacent truth intervals and preserves gaps. Inspect ``answer.segments``
 for each elementary span (including empty ones), its selected ``supports``
 and ``segment.explain(fact)``. A change of supporting version can leave the
-truth interval intact. This profile recomputes at each historical validity
-boundary. ``ReasoningLimits`` apply per point; ``RangeSourceLimits`` bound
+truth interval intact. This profile discovers boundaries for entity claim
+identities in the requested world and agent/source scope, including
+retractions. The history scan limit still counts all versions examined.
+``ReasoningLimits`` apply per point; ``RangeSourceLimits`` bound
 the whole request, counting selected version memberships across segments
 and retained positive facts per segment against ``max_supports`` cumulatively.
 

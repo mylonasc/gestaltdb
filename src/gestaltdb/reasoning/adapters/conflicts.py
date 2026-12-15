@@ -10,7 +10,7 @@ from ..model import ReasoningError, ReasoningLimits, _text, check_cancelled
 from ..typed import TypedFact, _sort_key
 from ..validation import Denial, ValidationSuite, Violation, validate
 from .claims import ClaimSelection, ClaimSourceLimits
-from .signed import ClaimSupport, select_point
+from .signed import ClaimSupport, _point_evidence, _point_source
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ class AxiomRef:
     revision: str
 
     def __post_init__(self) -> None:
+        _text(self.kind, 'constraint kind')
         _text(self.axiom_id, 'axiom ID')
         _text(self.revision, 'ontology revision')
         if not isinstance(self.terms, tuple) or not self.terms:
@@ -78,10 +79,17 @@ def validate_point(view: GraphReadView, suite: ValidationSuite, *, world: str,
     if type(max_supports_per_fact) is not int or max_supports_per_fact < 1:
         raise ReasoningError('expected a positive per-fact support limit')
     index = _axiom_index(suite, axioms, ontology_revision)
-    evidence = select_point(view, world=world, selection=selection, limits=limits,
-                            source_limits=source_limits, cancel=cancel)
-    if evidence.provenance != expected_provenance:
-        raise ProvenanceMismatchError('unexpected validation view')
+    with _point_source(view, world, selection, limits, source_limits, cancel) as source:
+        if source.provenance != expected_provenance:
+            raise ProvenanceMismatchError('unexpected validation view')
+        evidence = _point_evidence(source, limits, source_limits, cancel)
+        report = _report(evidence, suite, index, max_violations, max_supports_per_fact, cancel)
+        check_cancelled(cancel)
+        source.verify_source()
+        return report
+
+
+def _report(evidence, suite, index, max_violations, max_supports_per_fact, cancel):
     refs = defaultdict(list)
     for support in evidence.supports:
         refs[support.fact].append(support)
@@ -105,5 +113,5 @@ def validate_point(view: GraphReadView, suite: ValidationSuite, *, world: str,
         supports = tuple(s for key in keys for s in refs[key][:max_supports_per_fact])
         truncated = any(len(refs[key]) > max_supports_per_fact for key in keys)
         conflicts.append(Conflict(violation, supports, truncated, index.get((violation.kind, terms))))
-    return ConflictReport(evidence.provenance, world, selection, scoped.digest,
+    return ConflictReport(evidence.provenance, evidence.world, evidence.selection, scoped.digest,
                           tuple(conflicts), report.truncated)

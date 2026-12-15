@@ -32,8 +32,9 @@ def test_replay_signed_range(tmp_path):
             with at(0, horizon) as view:
                 return evaluate_signed_range(view, program, end_us=end, **policy, limits=limits, **kwargs)
 
-        report('excluded', (0, 60))
-        report('c', (0, 60), world='other')
+        excluded = report('excluded', (1, 59))
+        graph.epistemic.retract_claim(excluded.logical_id, valid=(2, 58))
+        report('c', (3, 57), world='other')
         yes = report('a', (5, 55), 'positive')
         a = report('a', (0, 20))
         b = report('b', (10, 30))
