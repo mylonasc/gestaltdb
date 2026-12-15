@@ -90,8 +90,12 @@ Classification, validation and hierarchy expansion
      - The hierarchy adapter below
 
 The compiler supports subclass/subproperty, named equivalence, domain/range,
-inverse, symmetric and transitive properties, binary property chains, left-side
-class conjunction/disjunction and scoped reflexivity. It is the selected
+inverse, symmetric and transitive properties, ordered property chains of two to
+eight links (``PropertyChain`` stays the binary value; ``PropertyChainN``
+compiles longer ordered compositions as one rule), left-side
+class conjunction/disjunction, scoped reflexivity and named universal, value
+and self subclass restrictions, whose converse classification directions are
+separate explicit ``ClassifyFromValue``/``ClassifyFromSelf`` axioms. It is the selected
 ``gestalt-core-v1`` fragment, **not full RDFS/OWL**. Equality, datatype reasoning,
 disjointness, existential generation and negation are not compiled by this
 fragment. Separate equality, validation and typed-rule APIs have their own
@@ -105,12 +109,16 @@ Install ``gestaltdb[rdf]`` and import from
 ontology_id="urn:my-ontology")`` returns an immutable import report; call its
 ``compile()`` method before reasoning. Turtle, N-Triples and UTF-8 RDF/XML are
 supported. Named terms retain full IRIs. Class/object-property declarations and
-the selected axiom forms are accepted, including binary ``owl:propertyChainAxiom``
-lists, left-side ``owl:intersectionOf``/``owl:unionOf`` collections (with
-intersection superclasses expanded to subclass pairs) and named class/property
-forms; ABox statements, restrictions, builtin
-class/datatype semantics and other unsupported logic fail strictly by default.
-Right-side unions, unscoped ``owl:ReflexiveProperty``, longer chains and
+the selected axiom forms are accepted, including ``owl:propertyChainAxiom``
+lists of two to eight links (binary lists compile to ``PropertyChain``, longer
+lists to ``PropertyChainN``), left-side ``owl:intersectionOf``/``owl:unionOf``
+collections (with intersection superclasses expanded to subclass pairs), and
+right-side blank-node ``owl:Restriction`` nodes with exactly one
+``owl:onProperty`` and one of ``owl:allValuesFrom`` (named class),
+``owl:hasValue`` (named individual IRI) or ``owl:hasSelf "true"^^xsd:boolean``.
+ABox statements, ``owl:someValuesFrom``, builtin class/datatype semantics and
+other unsupported logic fail strictly by default. Right-side unions, unscoped
+``owl:ReflexiveProperty``, restrictions attached in the subclass position and
 unused collections are rejected or reported incomplete.
 
 No URLs or files are loaded. Resolve ``owl:imports`` explicitly with an in-memory
@@ -149,6 +157,26 @@ For pinned validation pass ``axioms=schema.validation_refs()`` and
 ``ontology_revision=schema.validation_revision`` to ``validate_point``
 with the same suite. ``property_constraints`` retains the declaring document
 IRIs. Unnamed, data-property and collection forms are unsupported.
+
+Identity declarations: functional properties and keys
+-----------------------------------------------------
+
+``owl:FunctionalProperty``, ``owl:InverseFunctionalProperty`` and ``owl:hasKey``
+constrain entity identity rather than derive class or property memberships, so
+``import_rdf`` returns them in the report's ``identity_declarations`` field and
+never as compiled entailment axioms. Functional forms require a declared
+``owl:ObjectProperty`` subject, and ``owl:hasKey`` requires a declared class
+plus declared, distinct ``owl:ObjectProperty`` components; anything else fails
+closed. Duplicate declarations canonicalize to one entry, and the report's
+``validation_revision`` digest covers the declarations, so adding or removing
+one changes the validation-context identity used by pinned checks. The values
+are the same ``FunctionalProperty``/``InverseFunctionalProperty``/``HasKey``
+declarations consumed by ``gestaltdb.reasoning.identity.resolve``; importing
+them never merges or rewrites stored entities. Imported keys read membership
+facts under ``TYPE_PREDICATE`` (the full RDF ``type`` IRI), the same predicate
+emitted by the ontology compiler. :doc:`counterparty-reconciliation`
+shows these declarations composing with chain conclusions, observed counts and
+historical replay.
 
 Sampling and Cypher type hierarchies
 ------------------------------------
