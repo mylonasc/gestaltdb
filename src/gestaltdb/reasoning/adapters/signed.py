@@ -30,11 +30,21 @@ class PointEvidence:
 def select_point(view: GraphReadView, *, world: str, selection: ClaimSelection,
                  limits: ReasoningLimits, source_limits: ClaimSourceLimits = ClaimSourceLimits(),
                  cancel: Callable[[], bool] | None = None) -> PointEvidence:
+    with _point_source(view, world, selection, limits, source_limits, cancel) as source:
+        return _point_evidence(source, limits, source_limits, cancel)
+
+
+def _point_source(view, world, selection, limits, source_limits, cancel):
     if not isinstance(selection, ClaimSelection) or selection.include_derived:
         raise ReasoningError('signed selection requires an explicit base-claim policy')
     if not isinstance(limits, ReasoningLimits):
         raise ReasoningError('expected ReasoningLimits')
     check_cancelled(cancel)
+    return PinnedClaimSource(view, world=world, ontology_revision='signed-point-v1',
+                             selection=selection, mapping=ClaimMapping(), limits=source_limits)
+
+
+def _point_evidence(source, limits, source_limits, cancel):
     count = 0
 
     def scanned():
@@ -43,12 +53,10 @@ def select_point(view: GraphReadView, *, world: str, selection: ClaimSelection,
         if count > source_limits.max_scanned_claims:
             raise ReasoningLimitError('signed extraction exceeded max_scanned_claims')
 
-    with PinnedClaimSource(view, world=world, ontology_revision='signed-point-v1',
-                           selection=selection, mapping=ClaimMapping(), limits=source_limits) as source:
-        supports = _supports_at(source, limits, scanned, cancel)
-        check_cancelled(cancel)
-        source.verify_source()
-        return PointEvidence(source.provenance, world, selection, supports)
+    supports = _supports_at(source, limits, scanned, cancel)
+    check_cancelled(cancel)
+    source.verify_source()
+    return PointEvidence(source.provenance, source.context.world, source._selection, supports)
 
 
 def _supports_at(source, limits, scanned, cancel, at=None):
@@ -88,7 +96,8 @@ def evaluate_point(view: GraphReadView, program: SignedProgram, *, world: str,
                    cancel: Callable[[], bool] | None = None) -> PointResult:
     if not isinstance(program, SignedProgram):
         raise ReasoningError('expected a SignedProgram')
-    evidence = select_point(view, world=world, selection=selection, limits=limits,
-                            source_limits=source_limits, cancel=cancel)
-    result = evaluate_signed(program, (s.fact for s in evidence.supports), limits=limits, cancel=cancel)
-    return PointResult(evidence, result)
+    with _point_source(view, world, selection, limits, source_limits, cancel) as source:
+        evidence = _point_evidence(source, limits, source_limits, cancel)
+        result = evaluate_signed(program, (s.fact for s in evidence.supports), limits=limits, cancel=cancel)
+        source.verify_source()
+        return PointResult(evidence, result)

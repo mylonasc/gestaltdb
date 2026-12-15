@@ -130,6 +130,7 @@ def test_imported_validation(graph):
 @pytest.mark.parametrize('statement', ['<urn:p> owl:propertyDisjointWith [] .',
     '<urn:p> owl:propertyDisjointWith "bad" .', '<urn:p> owl:propertyDisjointWith <urn:p> .',
     '<urn:p> owl:propertyDisjointWith <urn:d> . <urn:d> a owl:DatatypeProperty .',
+    '<urn:p> owl:propertyDisjointWith <urn:q> . <urn:q> a owl:DatatypeProperty .',
     '<urn:x> a owl:AllDisjointProperties .'])
 def test_unsupported_disjoint_forms(statement):
     pytest.importorskip('rdflib')
@@ -139,5 +140,6 @@ def test_unsupported_disjoint_forms(statement):
         import_rdf(doc, ontology_id='urn:t')
     partial = import_rdf(doc, ontology_id='urn:t', strict=False)
     assert not partial.complete and partial.diagnostics
+    assert not partial.property_constraints
     with pytest.raises(OntologyError):
         partial.validation_suite()

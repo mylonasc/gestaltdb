@@ -2,6 +2,8 @@ import itertools
 import pytest
 from gestaltdb.graphdb import GraphDB
 from gestaltdb.reasoning.adapters.claims import ClaimSelection, ClaimSourceLimits
+from gestaltdb.readview import ProvenanceMismatchError
+from gestaltdb.reasoning.adapters import signed
 from gestaltdb.reasoning.adapters.signed import evaluate_point
 from gestaltdb.reasoning.model import (Variable, ReasoningLimits, ReasoningError,
     ReasoningLimitError, ReasoningCancelledError)
@@ -88,3 +90,18 @@ def test_replay(tmp_path):
         assert goal not in run().result.facts
         assert run(b.system_time).explain(goal) == (trace, refs)
         assert run().evidence.provenance.commit_horizon == last.commit_id
+
+
+def test_point_rechecks_view_after_evaluation(tmp_path, monkeypatch):
+    pytest.importorskip('lmdb')
+    with (GraphDB.create(tmp_path / 'db', backend='lmdb', serializer='json') as graph,
+          graph.temporal.open_read_view(graph, manifest=graph.manifest,
+                                        database_id=graph.database_id, valid_time=20) as view):
+        def rebind(*args, **kwargs):
+            result = evaluate_signed(*args, **kwargs)
+            monkeypatch.setattr(view, 'valid_time', None)
+            return result
+
+        monkeypatch.setattr(signed, 'evaluate_signed', rebind)
+        with pytest.raises(ProvenanceMismatchError, match='rebound'):
+            evaluate_point(view, program, world='default', selection=ClaimSelection(), limits=limits)

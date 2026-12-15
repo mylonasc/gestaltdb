@@ -134,10 +134,19 @@ class RangeReasoningResult:
                 raise ReasoningError(f"{name} must be a non-negative integer")
 
 
-def _history_segments(view, source, bounds, check):
+def _history_segments(view, source, bounds, check, *, selects_claim=None):
     """Cut at every version boundary, including withdrawals and corrections."""
     cuts = {source.valid_start_us, source.valid_end_us}
     history = 0
+    selected_ids, retractions = set(), []
+
+    def add_boundaries(valid):
+        for instant in (valid.start, valid.end):
+            if instant is not None and source.valid_start_us < instant.epoch_microseconds < source.valid_end_us:
+                cuts.add(instant.epoch_microseconds)
+                if len(cuts) - 1 > bounds.max_segments:
+                    raise ReasoningLimitError("range extraction exceeded max_segments")
+
     for version in view.iter_claim_versions():
         check()
         history += 1
@@ -145,11 +154,18 @@ def _history_segments(view, source, bounds, check):
             raise ReasoningLimitError("range extraction exceeded max_history_versions")
         if not isinstance(version, ClaimVersion) or not 0 < version.commit_id <= source.commit_horizon:
             raise ProvenanceMismatchError("invalid pinned historical claim version")
-        for instant in (version.valid.start, version.valid.end):
-            if instant is not None and source.valid_start_us < instant.epoch_microseconds < source.valid_end_us:
-                cuts.add(instant.epoch_microseconds)
-                if len(cuts) - 1 > bounds.max_segments:
-                    raise ReasoningLimitError("range extraction exceeded max_segments")
+        if selects_claim is None:
+            add_boundaries(version.valid)
+        elif version.claim is None:
+            # Retractions may have no payload and iteration order is immaterial.
+            retractions.append((version.logical_id, version.valid))
+        elif selects_claim(version.claim):
+            selected_ids.add(version.logical_id)
+            add_boundaries(version.valid)
+    for logical_id, valid in retractions:
+        check()
+        if logical_id in selected_ids:
+            add_boundaries(valid)
     ordered = sorted(cuts)
     return history, tuple(Interval(a, b) for a, b in zip(ordered, ordered[1:]))
 
