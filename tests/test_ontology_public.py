@@ -21,7 +21,17 @@ def test_shipped_ontology_example_executes_without_a_backend():
         exec(compile(example, "packaged-ontology-example", "exec"), {})
 
 
-@pytest.mark.parametrize("index", [0, 1])
+# Optional extras required by docs/ontology.rst code blocks, keyed by a marker
+# that appears in the block source. CI matrix jobs intentionally run without
+# these extras, so matching blocks skip there; the inventory in
+# docs/_ext/example_inventory.json records the same extras classification.
+_OPTIONAL_BLOCK_MARKERS = (
+    ("adapters.rdf", "rdflib"),
+    ('backend="lmdb"', "lmdb"),
+)
+
+
+@pytest.mark.parametrize("index", [0, 1, 2, 3])
 def test_user_guide_examples_execute(index):
     document = Path(__file__).parents[1] / "docs" / "ontology.rst"
     block = document.read_text().split(".. code-block:: python\n")[index + 1]
@@ -30,4 +40,8 @@ def test_user_guide_examples_execute(index):
         if line and not line.startswith("   "):
             break
         lines.append(line)
-    exec(compile(textwrap.dedent("\n".join(lines)), str(document), "exec"), {})
+    code = textwrap.dedent("\n".join(lines))
+    for marker, module in _OPTIONAL_BLOCK_MARKERS:
+        if marker in code:
+            pytest.importorskip(module)
+    exec(compile(code, str(document), "exec"), {})
