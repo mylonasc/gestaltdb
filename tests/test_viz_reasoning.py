@@ -41,6 +41,12 @@ from gestaltdb.viz.reasoning import (
     support_set_graph,
 )
 from gestaltdb.viz.ontology_ir import ontology_graph
+
+
+def test_legacy_ontology_graph_import():
+    from gestaltdb.viz.reasoning import ontology_graph as legacy_builder
+
+    assert legacy_builder is ontology_graph
 from tests.test_temporal_as_of import _MetadataStore
 
 

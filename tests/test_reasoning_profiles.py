@@ -37,6 +37,10 @@ def test_gates_admit_named_subsets_only():
     assert check_construct("subclass").name == "subclass"
     assert check_construct("disjointness", "gestaltdb-validation-v1").mechanism == "reasoning.validation"
     assert check_construct("same-as", "gestaltdb-equality-v1").mechanism == "reasoning.equality"
+    assert check_construct("inverse-functional-identity", "gestaltdb-equality-v1").mechanism == "reasoning.identity"
+    assert check_construct("named-object-keys", "gestaltdb-equality-v1").mechanism == "reasoning.identity"
+    with pytest.raises(ReasoningError, match="General OWL keys are deferred"):
+        check_construct("keys", "gestaltdb-equality-v1")
     assert subset_constructs("gestaltdb-rl-core-v1") == tuple(sorted(NAMED_SUBSETS["gestaltdb-rl-core-v1"]))
     with pytest.raises(ReasoningError, match="disjointness.*not in subset"):
         check_construct("disjointness")

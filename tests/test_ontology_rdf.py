@@ -3,11 +3,13 @@ import pytest
 
 from gestaltdb.ontology import (
     Domain, OntologyError, OnlyRestriction, PropertyChainN, SelfRestriction, SubClassOf,
-    Symmetric, Transitive, ValueRestriction,
+    Symmetric, Transitive, TYPE_PREDICATE, ValueRestriction,
 )
 from gestaltdb.ontology.adapters.rdf import RDFDocument, RDFImportLimits, import_rdf
+from gestaltdb.ontology.model import _digest
 from gestaltdb.reasoning.equality import EqualityScope, FunctionalProperty, SameAs
 from gestaltdb.reasoning.identity import HasKey, InverseFunctionalProperty, resolve
+from gestaltdb.reasoning import DatalogEngine, Fact, ReasoningLimits
 from gestaltdb.reasoning.typed import TypedFact
 
 pytest.importorskip("rdflib")
@@ -35,7 +37,8 @@ def test_offline_imports_are_explicit_deduplicated_and_cycle_safe(monkeypatch):
 
 
 def test_unsupported_logic_fails_or_reports_explicit_incompleteness():
-    doc = RDFDocument(PREFIX + 'ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:someValuesFrom ex:B ] .')
+    doc = RDFDocument(PREFIX + 'ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:someValuesFrom ex:B ] . '
+                      'ex:x a ex:Individual .')
     with pytest.raises(OntologyError):
         import_rdf(doc, ontology_id="urn:test")
     result = import_rdf(doc, ontology_id="urn:test", strict=False, limits=RDFImportLimits(max_diagnostics=1))
@@ -88,7 +91,7 @@ def test_identity_declarations_keys_chains_and_restrictions_import_separately():
     assert result.complete
     assert result.identity_declarations == (
         FunctionalProperty('urn:ex:website'),
-        HasKey('urn:ex:Company', ('urn:ex:number', 'urn:ex:registry')),
+        HasKey('urn:ex:Company', ('urn:ex:number', 'urn:ex:registry'), membership=TYPE_PREDICATE),
         InverseFunctionalProperty('urn:ex:lei'),
     )
     assert {
@@ -110,6 +113,7 @@ def test_duplicate_identity_declarations_canonicalize_and_move_validation_revisi
     assert once.identity_declarations == twice.identity_declarations == (InverseFunctionalProperty('urn:ex:q'),)
     assert once.validation_revision == twice.validation_revision
     assert once.validation_revision != plain.validation_revision
+    assert plain.validation_revision == _digest(['rdf-validation-v1', plain.ontology.revision_id, []])
 
 
 @pytest.mark.parametrize("statement,match", [
@@ -152,3 +156,34 @@ def test_imported_inverse_functional_declaration_drives_resolution():
     report = resolve(facts, result.identity_declarations, scope=EqualityScope('snapshot'))
     assert report.matches and report.matches[0].link == SameAs('a', 'b')
     assert not report.inferred
+
+
+def test_imported_key_consumes_compiled_rdf_type_facts():
+    result = import_rdf(RDFDocument(IDENTITY_DOC + 'ex:Bank rdfs:subClassOf ex:Company .'),
+                        ontology_id='urn:test')
+    inputs = [Fact(x, p, value) for x in ('a', 'b') for p, value in (
+        (TYPE_PREDICATE, 'urn:ex:Bank'), ('urn:ex:registry', 'R'), ('urn:ex:number', '1'))]
+    closure = DatalogEngine().evaluate(result.compile().program, inputs, limits=ReasoningLimits())
+    facts = [TypedFact(f.predicate, (f.subject, f.object)) for f in closure.facts]
+    match, = resolve(facts, result.identity_declarations, scope=EqualityScope('snapshot')).matches
+    assert isinstance(match.declaration, HasKey)
+    assert match.link == SameAs('a', 'b')
+
+
+@pytest.mark.parametrize('statement', [
+    'ex:named a owl:Restriction .',
+    'ex:p a "http://www.w3.org/2002/07/owl#FunctionalProperty", owl:ObjectProperty .',
+    'ex:p a owl:ObjectProperty, owl:DatatypeProperty, owl:FunctionalProperty .',
+    'ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p, ex:q; owl:hasValue ex:v ] .',
+    'ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:hasValue ex:v; owl:hasSelf true ] .',
+    'ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:hasValue ex:v; owl:minCardinality 1 ] .',
+    'ex:p a owl:DatatypeProperty . ex:A rdfs:subClassOf [ a owl:Restriction; owl:onProperty ex:p; owl:hasValue ex:v ] .',
+])
+def test_unsupported_forms_do_not_leave_approximate_axioms_in_partial_import(statement):
+    doc = RDFDocument(PREFIX + statement + ' ex:X rdfs:subClassOf ex:Y .')
+    with pytest.raises(OntologyError):
+        import_rdf(doc, ontology_id='urn:test')
+    partial = import_rdf(doc, ontology_id='urn:test', strict=False)
+    assert not partial.complete and partial.diagnostics
+    assert not partial.identity_declarations
+    assert partial.ontology.axioms == (SubClassOf('urn:ex:X', 'urn:ex:Y'),)

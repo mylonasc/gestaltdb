@@ -1,5 +1,5 @@
 import pytest
-from gestaltdb.reasoning.equality import DifferentFrom, EqualityScope, FunctionalProperty
+from gestaltdb.reasoning.equality import DifferentFrom, EqualityScope, FunctionalProperty, SameAs
 from gestaltdb.reasoning.identity import InverseFunctionalProperty, resolve
 from gestaltdb.reasoning.model import ReasoningCancelledError, ReasoningError, ReasoningLimitError
 from gestaltdb.reasoning.terms import Literal
@@ -43,6 +43,17 @@ def test_keys():
         resolve(rows, [key], scope=scope, max_work=2*len(rows)+2)
     with pytest.raises(ReasoningError):
         HasKey('Company', [])
+
+
+def test_work_bound_covers_input_arity_and_expanded_conflict_evidence():
+    # Few input rows/links can still produce a large amount of work/evidence.
+    with pytest.raises(ReasoningLimitError, match='max_work'):
+        resolve([TypedFact('wide', ['x'] * 100)], [], scope=scope, max_work=10)
+    links = [SameAs('root', str(i)) for i in range(20)]
+    links += [DifferentFrom('0', str(i)) for i in range(1, 20)]
+    with pytest.raises(ReasoningLimitError, match='max_work'):
+        resolve([], [], links=links, scope=scope, max_work=120)
+    assert len(resolve([], [], links=links, scope=scope).mapping.conflicts) == 19
 
 
 def test_distinct_fillers():

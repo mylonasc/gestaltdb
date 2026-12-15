@@ -40,7 +40,10 @@ def test_merge_split_and_replay(graph):
     record(graph, 'Company_X', 'hasLEI', 'LEI-9', 'excluded')
     a = record(graph, 'Company_A', 'hasLEI', 'LEI-1', 'feed-a')
     b = record(graph, 'Company_B', 'hasLEI', 'LEI-1', 'feed-b')
-    first = run(graph, [lei])
+    report = run(graph, [lei]).resolution
+    assert report.matches and not report.inferred
+    assert report.mapping.members('Company_A') == ('Company_A',)
+    first = run(graph, [lei], infer=True)
     assert first.resolution.mapping.members('Company_A') == ('Company_A', 'Company_B')
     assert {s.version_id for s in first.supports} == {a.version_id, b.version_id}
     match, = first.resolution.matches
@@ -48,11 +51,11 @@ def test_merge_split_and_replay(graph):
     assert {s.version_id for s in first.versions_for(match.premises)} == {a.version_id, b.version_id}
     assert first.differences == ()
     last = graph.epistemic.retract_claim(b.logical_id, supersedes_version_id=b.version_id, valid=(0, 100))
-    current = run(graph, [lei])
+    current = run(graph, [lei], infer=True)
     assert current.resolution.mapping.members('Company_A') == ('Company_A',)
     assert current.supports == (ClaimSupport(TypedFact('hasLEI', ('Company_A', 'LEI-1')), a.version_id),)
     assert current.provenance.commit_horizon == last.commit_id
-    replayed = run(graph, [lei], horizon=b.system_time)
+    replayed = run(graph, [lei], horizon=b.system_time, infer=True)
     assert replayed.resolution.mapping.members('Company_A') == ('Company_A', 'Company_B')
     assert replayed.supports == first.supports
 
@@ -75,7 +78,7 @@ def test_difference_conflict_and_read_only(graph, monkeypatch):
                      'put_index_entry', 'delete_index_entry',
                      'put_range_index_entry', 'delete_range_index_entry'):
             patch.setattr(graph.store, name, forbidden)
-        result = run(graph, [lei])
+        result = run(graph, [lei], infer=True)
     with graph.temporal.open_read_view(
             graph, manifest=graph.manifest, database_id=graph.database_id,
             valid_time=20) as view:

@@ -39,6 +39,7 @@ is pinned; only the fixture writes claims.
     from tempfile import TemporaryDirectory
 
     from gestaltdb.graphdb import GraphDB
+    from gestaltdb.ontology import TYPE_PREDICATE
     from gestaltdb.ontology.adapters.rdf import RDFDocument, import_rdf
     from gestaltdb.reasoning import Fact, ReasoningLimits
     from gestaltdb.reasoning.adapters.claims import ClaimMapping, ClaimSelection, PinnedClaimSource
@@ -81,7 +82,7 @@ is pinned; only the fixture writes claims.
         counts = count_fillers(tuple(s.fact for s in history.supports),
                                CardinalityBound('urn:fin:Account', 'urn:fin:owner', 0, 1),
                                history.resolution.mapping, scope=EqualityScope('snapshot'),
-                               closed_classes=('urn:fin:Account',))
+                               closed_classes=('urn:fin:Account',), membership=TYPE_PREDICATE)
         return history, exposure, counts
 
 
@@ -89,8 +90,8 @@ is pinned; only the fixture writes claims.
         with GraphDB.create(Path(directory) / 'db', backend='lmdb', serializer='json') as graph:
             lei_b = record(graph, 'Issuer_B', 'urn:fin:hasLEI', 'LEI-1', 'feed-b')
             record(graph, 'Issuer_A', 'urn:fin:hasLEI', 'LEI-1', 'feed-a')
-            record(graph, 'Issuer_A', 'type', 'urn:fin:Issuer', 'feed-a')
-            record(graph, 'Issuer_B', 'type', 'urn:fin:Issuer', 'feed-b')
+            record(graph, 'Issuer_A', TYPE_PREDICATE, 'urn:fin:Issuer', 'feed-a')
+            record(graph, 'Issuer_B', TYPE_PREDICATE, 'urn:fin:Issuer', 'feed-b')
             reg_b = record(graph, 'Issuer_B', 'urn:fin:registry', 'REG-7', 'feed-b')
             record(graph, 'Issuer_A', 'urn:fin:registry', 'REG-7', 'feed-a')
             num_b = record(graph, 'Issuer_B', 'urn:fin:number', 'N-7', 'feed-b')
@@ -99,7 +100,7 @@ is pinned; only the fixture writes claims.
             record(graph, 'Acc', 'urn:fin:holdsInstrument', 'Bond', 'feed-a')
             record(graph, 'Bond', 'urn:fin:issuedBy', 'Issuer_A', 'feed-a')
             record(graph, 'Issuer_A', 'urn:fin:subsidiaryOf', 'Group_G', 'feed-a')
-            record(graph, 'Acc', 'type', 'urn:fin:Account', 'feed-a')
+            record(graph, 'Acc', TYPE_PREDICATE, 'urn:fin:Account', 'feed-a')
             record(graph, 'Acc', 'urn:fin:owner', 'Issuer_A', 'feed-a')
             last_before = record(graph, 'Acc', 'urn:fin:owner', 'Issuer_B', 'feed-b').system_time
 

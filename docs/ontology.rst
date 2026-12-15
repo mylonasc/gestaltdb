@@ -172,7 +172,9 @@ closed. Duplicate declarations canonicalize to one entry, and the report's
 one changes the validation-context identity used by pinned checks. The values
 are the same ``FunctionalProperty``/``InverseFunctionalProperty``/``HasKey``
 declarations consumed by ``gestaltdb.reasoning.identity.resolve``; importing
-them never merges or rewrites stored entities. :doc:`counterparty-reconciliation`
+them never merges or rewrites stored entities. Imported keys read membership
+facts under ``TYPE_PREDICATE`` (the full RDF ``type`` IRI), the same predicate
+emitted by the ontology compiler. :doc:`counterparty-reconciliation`
 shows these declarations composing with chain conclusions, observed counts and
 historical replay.
 

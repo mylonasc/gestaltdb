@@ -41,12 +41,12 @@ class IdentityHistory:
 
 def resolve_history(view: GraphReadView, declarations, *, world: str,
                     selection: ClaimSelection, scope: EqualityScope,
-                    infer: bool = True, different_from_predicate: str = 'differentFrom',
+                    infer: bool = False, different_from_predicate: str = 'differentFrom',
                     limits: ReasoningLimits,
                     source_limits: ClaimSourceLimits = ClaimSourceLimits(),
                     max_work: int = 1_000_000, max_entities: int = 100_000,
                     cancel: Callable[[], bool] | None = None) -> IdentityHistory:
-    """Resolve identity at the view's pinned horizon; never writes claims.
+    """Report at the view's pinned horizon; only infer with ``infer=True``.
 
     Positive entity claims become `TypedFact(predicate, (subject, object))`;
     positive claims whose predicate equals `different_from_predicate` become

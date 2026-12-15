@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable, Iterable
 
 from .equality import (CanonicalMapping, DifferentFrom, EqualityScope, FunctionalProperty,
-                       SameAs, canonicalize)
+                       SameAs, _canonicalize)
 from .model import ReasoningError, ReasoningLimitError, _text, check_cancelled
 from .typed import TypedFact, _sort_key
 from .structural import CardinalityBound
@@ -80,12 +80,14 @@ def _keys(rule, facts, rep, tick):
     buckets = {}
     for entity in sorted(members):
         for value in components[rule.properties[0]].get(entity, {}):
+            tick()
             buckets.setdefault(value, []).append(entity)
     seen = set()
     for group in buckets.values():
         for i, a in enumerate(group):
-            for b in group[i+1:]:
+            for j in range(i + 1, len(group)):
                 tick()
+                b = group[j]
                 if (a,b) in seen:
                     continue
                 evidence = [members[a], members[b]]
@@ -134,10 +136,10 @@ def resolve(facts: Iterable[TypedFact], declarations: Iterable[Declaration], *,
         raise ReasoningError('expected bool infer and positive max_work')
     remaining = max_work
 
-    def tick():
+    def tick(cost=1):
         nonlocal remaining
         check_cancelled(cancel)
-        remaining -= 1
+        remaining -= cost
         if remaining < 0:
             raise ReasoningLimitError('identity exceeded max_work')
 
@@ -155,7 +157,8 @@ def resolve(facts: Iterable[TypedFact], declarations: Iterable[Declaration], *,
     step = 0
     while True:
         step += 1
-        mapping = canonicalize(rows, edges, scope=scope, cancel=cancel, max_entities=max_entities)
+        mapping = _canonicalize(rows, edges, scope=scope, cancel=cancel,
+                                max_entities=max_entities, charge=tick)
         rep = {member: root for root, members in mapping.classes for member in members}
         found = []
         for rule in rules:

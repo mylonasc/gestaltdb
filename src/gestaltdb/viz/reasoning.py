@@ -28,6 +28,8 @@ from __future__ import annotations
 import json
 from typing import Any, Mapping
 
+from .ontology_ir import ontology_graph as ontology_graph  # compatibility import
+
 
 #: SVG dash pattern marking inference steps (conclusion-from-rule derivations).
 #: Lookup, grounding, and hierarchy edges stay solid.

@@ -2,7 +2,7 @@
 import pytest
 
 from gestaltdb.graphdb import GraphDB
-from gestaltdb.ontology import PropertyChainN
+from gestaltdb.ontology import PropertyChainN, TYPE_PREDICATE
 from gestaltdb.ontology.adapters.rdf import RDFDocument, import_rdf
 from gestaltdb.reasoning import Fact, ReasoningLimits
 from gestaltdb.reasoning.adapters.claims import ClaimMapping, ClaimSelection, PinnedClaimSource
@@ -48,8 +48,8 @@ def feed_fixture(graph):
     """Two feeds describe one issuer, plus the exposure chain and ownership claims."""
     lei_a = record(graph, 'Issuer_A', 'urn:fin:hasLEI', 'LEI-1', 'feed-a')
     lei_b = record(graph, 'Issuer_B', 'urn:fin:hasLEI', 'LEI-1', 'feed-b')
-    record(graph, 'Issuer_A', 'type', 'urn:fin:Issuer', 'feed-a')
-    record(graph, 'Issuer_B', 'type', 'urn:fin:Issuer', 'feed-b')
+    record(graph, 'Issuer_A', TYPE_PREDICATE, 'urn:fin:Issuer', 'feed-a')
+    record(graph, 'Issuer_B', TYPE_PREDICATE, 'urn:fin:Issuer', 'feed-b')
     record(graph, 'Issuer_A', 'urn:fin:registry', 'REG-7', 'feed-a')
     record(graph, 'Issuer_A', 'urn:fin:number', 'N-7', 'feed-a')
     reg_b = record(graph, 'Issuer_B', 'urn:fin:registry', 'REG-7', 'feed-b')
@@ -58,7 +58,7 @@ def feed_fixture(graph):
     record(graph, 'Acc', 'urn:fin:holdsInstrument', 'Bond', 'feed-a')
     record(graph, 'Bond', 'urn:fin:issuedBy', 'Issuer_A', 'feed-a')
     record(graph, 'Issuer_A', 'urn:fin:subsidiaryOf', 'Group_G', 'feed-a')
-    record(graph, 'Acc', 'type', 'urn:fin:Account', 'feed-a')
+    record(graph, 'Acc', TYPE_PREDICATE, 'urn:fin:Account', 'feed-a')
     record(graph, 'Acc', 'urn:fin:owner', 'Issuer_A', 'feed-a')
     owner_b = record(graph, 'Acc', 'urn:fin:owner', 'Issuer_B', 'feed-b')
     return dict(lei_a=lei_a, lei_b=lei_b, key_b=(reg_b, num_b),
@@ -79,7 +79,7 @@ def reconcile(graph, schema, plan, horizon=None):
             inferred = source.evaluate(plan, limits=ReasoningLimits())
     counts = count_fillers(tuple(support.fact for support in history.supports), ACCOUNT_BOUND,
                            history.resolution.mapping, scope=EqualityScope('snapshot'),
-                           closed_classes=('urn:fin:Account',))
+                            closed_classes=('urn:fin:Account',), membership=TYPE_PREDICATE)
     return history, inferred, counts
 
 
@@ -89,7 +89,7 @@ def test_imported_schema_is_identity_declarations_plus_one_chain_rule(schema):
         PropertyChainN(('urn:fin:ownsAccount', 'urn:fin:holdsInstrument',
                         'urn:fin:issuedBy', 'urn:fin:subsidiaryOf'), 'urn:fin:exposedToGroup')}
     assert schema.identity_declarations == (
-        HasKey('urn:fin:Issuer', ('urn:fin:number', 'urn:fin:registry')),
+        HasKey('urn:fin:Issuer', ('urn:fin:number', 'urn:fin:registry'), membership=TYPE_PREDICATE),
         InverseFunctionalProperty('urn:fin:hasLEI'),
     )
 

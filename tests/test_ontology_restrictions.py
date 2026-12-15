@@ -75,6 +75,9 @@ def test_restriction_axioms_validate_and_carry_origins():
                  lambda: SelfRestriction("", "p"),
                  lambda: SelfRestriction("S", TYPE_PREDICATE),
                  lambda: ClassifyFromValue("C", "p", TYPE_PREDICATE),
+                 lambda: OnlyRestriction("S", "p", "http://www.w3.org/2002/07/owl#Nothing"),
+                 lambda: ValueRestriction("S", "p", "_:anonymous"),
+                 lambda: ClassifyFromSelf("_:anonymous", "p"),
                  lambda: ClassifyFromValue("C", TYPE_PREDICATE, "v"),
                  lambda: ClassifyFromSelf("C", TYPE_PREDICATE)]:
         with pytest.raises(OntologyError):

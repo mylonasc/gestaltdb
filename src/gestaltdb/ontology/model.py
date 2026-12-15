@@ -209,7 +209,20 @@ class Reflexive(_Axiom):
 
 
 @dataclass(frozen=True)
-class OnlyRestriction(_Axiom):
+class _NamedRestriction(_Axiom):
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        for field in fields(self):
+            if getattr(self, field.name).startswith((
+                '_:', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
+                'http://www.w3.org/2000/01/rdf-schema#', 'http://www.w3.org/2002/07/owl#',
+                'http://www.w3.org/2001/XMLSchema#',
+            )):
+                raise OntologyError(f'{field.name} must be a named non-builtin term')
+
+
+@dataclass(frozen=True)
+class OnlyRestriction(_NamedRestriction):
     """Named allValuesFrom direction: ``T(x,S) AND P(x,y) -> T(y,D)``.
 
     Classifies existing fillers of members of ``subclass``; it never
@@ -223,7 +236,7 @@ class OnlyRestriction(_Axiom):
 
 
 @dataclass(frozen=True)
-class ValueRestriction(_Axiom):
+class ValueRestriction(_NamedRestriction):
     """Named hasValue direction: ``T(x,S) -> P(x,value)``.
 
     The value is a named entity constant; literal-typed values stay in the
@@ -235,14 +248,9 @@ class ValueRestriction(_Axiom):
     value: str
     _property_fields: ClassVar[tuple[str, ...]] = ("property",)
 
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.value == TYPE_PREDICATE:
-            raise OntologyError("rdf:type is reserved for class membership")
-
 
 @dataclass(frozen=True)
-class SelfRestriction(_Axiom):
+class SelfRestriction(_NamedRestriction):
     """Named hasSelf direction: ``T(x,S) -> P(x,x)`` for members of ``scope``."""
 
     scope: str
@@ -251,7 +259,7 @@ class SelfRestriction(_Axiom):
 
 
 @dataclass(frozen=True)
-class ClassifyFromValue(_Axiom):
+class ClassifyFromValue(_NamedRestriction):
     """Explicit converse of ``ValueRestriction``: ``P(x,value) -> T(x,C)``.
 
     The reverse classification direction is only active when this axiom is
@@ -263,14 +271,9 @@ class ClassifyFromValue(_Axiom):
     value: str
     _property_fields: ClassVar[tuple[str, ...]] = ("property",)
 
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.value == TYPE_PREDICATE:
-            raise OntologyError("rdf:type is reserved for class membership")
-
 
 @dataclass(frozen=True)
-class ClassifyFromSelf(_Axiom):
+class ClassifyFromSelf(_NamedRestriction):
     """Explicit converse of ``SelfRestriction``: ``P(x,x) -> T(x,C)``.
 
     Only observed self edges classify; an edge between distinct individuals
