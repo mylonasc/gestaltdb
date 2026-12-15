@@ -28,6 +28,9 @@ mandatory solver dependency. It does not change asserted labels, relationships,
 Cypher results or sampler membership. All database interactions are explicit
 adapters; core and compiler depend only inward and on the standard library.
 
+For per-feature status and scope across ontology and reasoning, see the
+`reasoning feature tracker in Google Sheets <https://docs.google.com/spreadsheets/d/1pepdtWs8E32yY_EqWIpftSMYiNjSw92TJup98PiwBTU/edit?usp=sharing>`_.
+
 .. _standalone-example:
 
 Classify a person and inspect the explanation

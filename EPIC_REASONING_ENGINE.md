@@ -6,7 +6,7 @@
 
 **Published baseline:** [v0.16.0](https://github.com/mylonasc/gestaltdb/releases/tag/v0.16.0), source `0ae4d4bb1624605efc0351f9a029f396baf291dc`, published 2026-10-29T00:03:19Z.
 
-**Authority:** this file is the reasoning roadmap/status source of truth. GitHub records work and dependencies; code/tests establish behavior. The Excel workbook is a generated, review-dated view of section 7, not a second editable delivery ledger.
+**Authority:** this file is the reasoning roadmap/status source of truth. GitHub records work and dependencies; code/tests establish behavior. The companion spreadsheet is linked from the [feature register](#7-live-136-feature-register).
 
 ## 1. Current disposition
 
@@ -257,9 +257,13 @@ Paths are repository-relative. Keys below expand into code/test evidence in Exce
 | K | `src/gestaltdb/ingestion_service.py`, `src/gestaltdb/_graph/ingest_edges.py` | `tests/test_ingestion_service.py`, `tests/test_ingestion.py` |
 | Z | `benchmarks/reasoning_pipeline.py`, `benchmarks/reasoning_maintenance.py`, `benchmarks/reasoning_temporal.py`, `benchmarks/reasoning_frontier_pipeline.py` | `tests/test_reasoning_pipeline_benchmark.py`, `tests/test_reasoning_matrix.py`, `tests/test_reasoning_frontier_pipeline.py` |
 
-## 7. Live 136-feature register (Excel source)
+<a name="7-live-136-feature-register-excel-source"></a>
 
-Stable GR IDs, original construct names and original acceptance criteria remain in the workbook. **Available** means implemented for the scope stated here; **Partial** means a broader criterion remains unmet; **Experimental** means prototype-only; **Deferred** means not implemented/selected for delivery, not necessarily actively pending. Suggested native layers in the original audit are proposals, not requirements to reimplement correct Python behavior. Explicitly native/scale criteria remain partial/deferred where unproven. No row status is inferred merely from a closed RE issue.
+## 7. Live 136-feature register
+
+See the [reasoning feature tracker in Google Sheets](https://docs.google.com/spreadsheets/d/1pepdtWs8E32yY_EqWIpftSMYiNjSw92TJup98PiwBTU/edit?usp=sharing) for the spreadsheet view, including stable GR IDs, original construct names and original acceptance criteria.
+
+**Available** means implemented for the scope stated here; **Partial** means a broader criterion remains unmet; **Experimental** means prototype-only; **Deferred** means not implemented/selected for delivery, not necessarily actively pending. Suggested native layers in the original audit are proposals, not requirements to reimplement correct Python behavior. Explicitly native/scale criteria remain partial/deferred where unproven. No row status is inferred merely from a closed RE issue.
 
 | ID | Construct | Status | Evidence | Delivered scope / remaining boundary |
 | --- | --- | --- | --- | --- |
@@ -406,10 +410,10 @@ Stable GR IDs, original construct names and original acceptance criteria remain 
 
 1. Update this file's review timestamp/source SHA, relevant current/delivery/pending rows and GR dispositions after checking code/tests and GitHub.
 2. Update `planning/reasoning-engine/roadmap.json` delivery metadata and `tracking-status.json` only when their checked fields change. They are supporting machine indexes, not competing narrative roadmaps.
-3. Run `uv run --with openpyxl python planning/reasoning-engine/sync_tracker.py` to regenerate the workbook from section 7, retaining original acceptance criteria, priorities and unassigned owners. `--check` detects divergence without writing. Do not edit an open workbook: save/close LibreOffice first.
+3. Update the Google Sheets tracker linked in section 7 to match the reviewed changes. Preserve original acceptance criteria, priorities and ownership metadata. CI validates the in-repository register and its evidence without contacting Google Sheets; it does not check live spreadsheet contents.
 4. Run `uv run python planning/reasoning-engine/check_roadmap.py`, `uv run python planning/reasoning-engine/check_tracking.py --github`, and the documentation/example/tests gates below. Live GitHub checks are read-only.
 
-The workbook's original audit is preserved in its **Original audit** sheet. Historical binary/source hashes and original architecture proposals remain reproducible from git; they must not prevent updating the live workbook. Original 136 GR identities and acceptance criteria are not silently rewritten to turn partial delivery into completion. Closed issue counts and status totals are not performance measurements.
+The original audit and historical workbook remain available through git history (see below). Original 136 GR identities and acceptance criteria are not silently rewritten to turn partial delivery into completion. Closed issue counts and status totals are not performance measurements.
 
 ### Validation at reviewed source
 
@@ -471,7 +475,7 @@ until the issue itself is closed, which this reconciliation enables.
 
 ### Historical records, not current operating instructions
 
-- The original architecture assessment is `planning/reasoning-engine/source-assessment.md`; the original workbook bytes are in git at `3403530:gestaltdb_reasoning_feature_tracker.xlsx`. Both describe their original baselines, not today's missing-feature list.
+- The original architecture assessment is `planning/reasoning-engine/source-assessment.md`; the [original workbook](https://github.com/mylonasc/gestaltdb/blob/3403530adf186cf79d6426829d3be8bf8898f6f3/gestaltdb_reasoning_feature_tracker.xlsx) remains in git history. Both describe their original baselines, not today's missing-feature list.
 - `roadmap.json` preserves the original baseline `c71f043`, phase dependencies, GR coverage and accepted work packages. Historical branch/worktree names are provenance only. The delivery ledger above supersedes its former RE-12 “in-review” status and all started-work diaries.
 - `planning/reasoning-engine/release-readiness.md`, `tracking-audit.md`, design/overlap dispositions and `planning/reasoning-followthrough/` retain detailed dated investigations/measurement contracts. Their old candidate/branch instructions and pending claims do not override sections 1–4 here.
 - `EPIC_ONTOLOGY_EXTENSIONS_251026.md` is retained as a pointer to this consolidated status and the five implementation issues, not a second live proposal ledger. Long obsolete diaries and release orders remain available through git history rather than being copied into more floating planning documents.
