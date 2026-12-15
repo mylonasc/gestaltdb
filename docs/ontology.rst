@@ -123,6 +123,33 @@ requires ``allow_incomplete=True``. Never represent such output as complete
 OWL/RDFS reasoning. Standard label/comment/version annotations are counted and
 ignored, not converted into logical facts.
 
+Import disjoint object properties for validation
+------------------------------------------------
+
+Declare both named properties as ``owl:ObjectProperty`` in the document or
+its offline imports. ``owl:propertyDisjointWith`` contributes a validation
+constraint, separate from the rules returned by ``compile()``. A conflict
+does not create a denial. Example with the RDF extra:
+
+.. code-block:: python
+
+   from gestaltdb.ontology.adapters.rdf import RDFDocument, import_rdf
+   from gestaltdb.reasoning.typed import TypedFact
+   from gestaltdb.reasoning.validation import validate
+
+   schema = import_rdf(RDFDocument('''
+       @prefix owl: <http://www.w3.org/2002/07/owl#> .
+       <urn:settled> a owl:ObjectProperty ; owl:propertyDisjointWith <urn:cancelled> .
+       <urn:cancelled> a owl:ObjectProperty .
+   '''), ontology_id='urn:trades')
+   facts = [TypedFact(p, ['T1', 'I1']) for p in ('urn:settled', 'urn:cancelled')]
+   assert validate(facts, schema.validation_suite()).violations[0].kind == 'disjoint-properties'
+
+For pinned validation pass ``axioms=schema.validation_refs()`` and
+``ontology_revision=schema.validation_revision`` to ``validate_point``
+with the same suite. ``property_constraints`` retains the declaring document
+IRIs. Unnamed, data-property and collection forms are unsupported.
+
 Sampling and Cypher type hierarchies
 ------------------------------------
 

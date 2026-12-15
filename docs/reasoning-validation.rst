@@ -23,6 +23,61 @@ certificate beyond the implemented checks.
    assert report.violations[0].kind == "disjoint-members"
    assert report.violations[0].sources == ("disjoint:Cat:Dog",)
 
+Explicit denial premises
+------------------------
+
+Use a signed rule to flag a disputed settlement. A denial binds variables
+like a positive fact. Silence never matches it, even if a separate
+closed-world absence check would succeed. Both reports may coexist.
+
+.. code-block:: python
+
+   from gestaltdb.reasoning.model import Variable, ReasoningLimits
+   from gestaltdb.reasoning.signed import Denied, SignedProgram, SignedRule, evaluate_signed
+   from gestaltdb.reasoning.typed import TypedAtom, TypedFact
+   from gestaltdb.reasoning.validation import Denial
+
+   trade = Variable('trade')
+   premise = Denied(TypedAtom('settled', [trade, 'instruction']))
+   rules = SignedProgram([SignedRule('dispute', [premise], TypedAtom('review', [trade]))])
+   result = evaluate_signed(rules, [Denial('settled', ['T1', 'instruction'])], limits=ReasoningLimits())
+   assert TypedFact('review', ['T1']) in result.facts
+
+For selected base entity claims call ``reasoning.adapters.signed.evaluate_point``
+with a pinned temporal view, signed program, ``world``, ``selection``
+(``ClaimSelection``) and ``limits``. Its ``explain(fact)`` returns a bounded
+first witness and one exact version per recorded input leaf. Check ``truncated``
+before relying on completeness. Reevaluate after withdrawal. This read-only
+profile has positive heads and filters; absence and aggregates stay separate.
+
+Signed range replay
+-------------------
+
+``gestaltdb.reasoning.adapters.signed_range.evaluate_signed_range`` accepts
+the same pinned view and signed program as ``evaluate_point``, plus a finite
+exclusive ``end_us``. The view's valid time is the inclusive start; its
+system horizon applies throughout. ``answer.intervals(fact)`` coalesces
+adjacent truth intervals and preserves gaps. Inspect ``answer.segments``
+for each elementary span (including empty ones), its selected ``supports``
+and ``segment.explain(fact)``. A change of supporting version can leave the
+truth interval intact. This profile discovers boundaries for entity claim
+identities in the requested world and agent/source scope, including
+retractions. The history scan limit still counts all versions examined.
+``ReasoningLimits`` apply per point; ``RangeSourceLimits`` bound
+the whole request, counting selected version memberships across segments
+and retained positive facts per segment against ``max_supports`` cumulatively.
+
+Pinned conflict evidence
+------------------------
+
+``reasoning.adapters.conflicts.validate_point`` selects direct entity claims
+of both signs from a view matching ``expected_provenance``. Supply a suite
+without external denials. Each conflict retains up to ``max_supports_per_fact``
+selected version IDs per signed fact. Check ``conflict.truncated`` for omitted
+supports and ``report.truncated`` for the violation cap. Optional ``AxiomRef``
+bindings match constraint kind, canonical terms and ``ontology_revision``;
+these are caller metadata, separate from the verified database evidence.
+
 What is checked
 ----------------------------------------
 
@@ -33,6 +88,10 @@ What is checked
   disjoint classes. Membership reads the suite's explicit membership predicate
   (callers validating ontology closures pass the same predicate the compiler
   emits); no vocabulary is assumed.
+- **Disjoint object properties**: ``disjoint_properties=[('P', 'Q')]``
+  reports a conflict for ``P(a,b)`` and ``Q(a,b)``. The pair of property
+  names is symmetric; the endpoints are ordered. Selected predicates must
+  have two entity arguments. A conflict does not create a denial.
 - **Reflexive loops**: ``P(x, x)`` facts on properties declared
   irreflexive.
 - **Functional conflicts**: two facts sharing subject and predicate with
@@ -61,11 +120,10 @@ classes (``find_unsatisfiable``) are a static schema check over subclass edges
 and disjointness pairs — no instance data is read, and anonymous constructions
 are out of scope. Full SHACL-style shapes, satisfiability beyond disjointness
 closure, probabilistic combination and classical explosion are explicitly
-deferred; the report vocabulary stays within the four implemented checks and
-fails closed on anything else. Ground ``Denial`` values are validation inputs,
-not polarity-aware rule premises: missing positive evidence cannot satisfy a
-denied premise. Generic rules support positive atoms and explicitly scoped
-absence, not signed-denial premises. Datatype shape/constraint checking is not
+deferred; the report vocabulary stays within the five implemented checks and
+fails closed on anything else. Ground ``Denial`` values are also inputs to
+the separate signed profile. Ordinary generic rules support positive atoms
+and explicitly scoped absence. Datatype shape/constraint checking is not
 provided by this suite; strict ``Literal`` construction is a separate contract.
 
 Measured cost

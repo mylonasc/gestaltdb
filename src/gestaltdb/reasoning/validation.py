@@ -51,10 +51,11 @@ class ValidationSuite:
     disjoint: tuple[tuple[str, str], ...] = ()
     irreflexive: tuple[str, ...] = ()
     functional: tuple[str, ...] = ()
+    disjoint_properties: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         _text(self.membership, "membership predicate")
-        for name in ("denials", "disjoint", "irreflexive", "functional"):
+        for name in ("denials", "disjoint", "irreflexive", "functional", "disjoint_properties"):
             value = getattr(self, name)
             if not isinstance(value, (tuple, list)):
                 raise ReasoningError(f"suite {name} must be a tuple or list")
@@ -70,6 +71,16 @@ class ValidationSuite:
                 raise ReasoningError("a class cannot be disjoint with itself")
             pairs.append(tuple(sorted(pair)))
         object.__setattr__(self, "disjoint", tuple(sorted(set(pairs))))
+        properties = set()
+        for pair in self.disjoint_properties:
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ReasoningError('expected a disjoint object property pair')
+            for term in pair:
+                _text(term, 'property name')
+            if pair[0] == pair[1]:
+                raise ReasoningError('expected distinct properties')
+            properties.add(tuple(sorted(pair)))
+        object.__setattr__(self, 'disjoint_properties', tuple(sorted(properties)))
         for name in ("irreflexive", "functional"):
             for property_name in getattr(self, name):
                 _text(property_name, f"suite {name} property")
@@ -85,6 +96,8 @@ class ValidationSuite:
                    [[d.predicate, [_encoded(v) for v in d.values]] for d in self.denials],
                    [list(pair) for pair in self.disjoint],
                    list(self.irreflexive), list(self.functional)]
+        if self.disjoint_properties:
+            payload.append(['disjoint-properties', self.disjoint_properties])
         encoded = json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
         return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
@@ -105,7 +118,7 @@ class Violation:
     detail: str
 
     def __post_init__(self) -> None:
-        if self.kind not in ("denied-positive", "disjoint-members", "reflexive-loop", "functional-conflict"):
+        if self.kind not in ("denied-positive", "disjoint-members", "reflexive-loop", "functional-conflict", "disjoint-properties"):
             raise ReasoningError(f"unknown violation kind: {self.kind!r}")
         if not isinstance(self.facts, (tuple, list)) or not self.facts:
             raise ReasoningError("violation facts must be non-empty")
@@ -191,19 +204,25 @@ def validate(facts: Iterable[TypedFact], suite: ValidationSuite, *,
     violations: list[Violation] = []
     truncated = False
     members: dict[object, set[str]] = {}
+    relations = {p: set() for pair in suite.disjoint_properties for p in pair}
     for index, fact in enumerate(ordered):
         if index % 1024 == 0:
             check_cancelled(cancel)
+        if fact.predicate in relations:
+            if len(fact.values) != 2 or not all(isinstance(v, str) for v in fact.values):
+                raise ReasoningError('disjoint object properties require binary entity facts')
+            relations[fact.predicate].add(fact.values)
         if fact.predicate == suite.membership and len(fact.values) == 2 and isinstance(fact.values[1], str):
             members.setdefault(fact.values[0], set()).add(fact.values[1])
+    asserted = set(ordered) if suite.denials else set()
     for denial in suite.denials:
-        for fact in ordered:
-            if fact.predicate == denial.predicate and fact.values == denial.values:
-                truncated = _emit(violations, max_violations, Violation(
-                    "denied-positive", (fact,),
-                    (f"denial:{denial.predicate}",),
-                    f"positive fact contradicts an explicit denial of {denial.predicate}"))
-                break
+        check_cancelled(cancel)
+        fact = TypedFact(denial.predicate, denial.values)
+        if fact in asserted:
+            truncated = _emit(violations, max_violations, Violation(
+                "denied-positive", (fact,),
+                (f"denial:{denial.predicate}",),
+                f"positive fact contradicts an explicit denial of {denial.predicate}"))
         if truncated:
             return ValidationReport(tuple(violations), True, len(ordered))
     for left, right in suite.disjoint:
@@ -218,6 +237,15 @@ def validate(facts: Iterable[TypedFact], suite: ValidationSuite, *,
                     f"{entity!r} is a member of disjoint classes {left!r} and {right!r}"))
                 if truncated:
                     return ValidationReport(tuple(violations), True, len(ordered))
+    for left, right in suite.disjoint_properties:
+        check_cancelled(cancel)
+        for pair in sorted(relations[left] & relations[right]):
+            check_cancelled(cancel)
+            violation = Violation('disjoint-properties', (TypedFact(left, pair), TypedFact(right, pair)),
+                                  (f'disjoint-properties:{left!r},{right!r}',),
+                                  f'{pair!r} satisfies disjoint object properties {left!r} and {right!r}')
+            if _emit(violations, max_violations, violation):
+                return ValidationReport(tuple(violations), True, len(ordered))
     for predicate in suite.irreflexive:
         for fact in ordered:
             if (fact.predicate == predicate and len(fact.values) == 2

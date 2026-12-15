@@ -37,7 +37,7 @@
     {"index":4,"backends":["lmdb","leveldb","pyrex"],"codecs":["messagepack","pickle","protobuf"],"reason":"Backend choice is independent, but this binary property excludes JSON. Reopen always uses the original manifest codec."}
   ],
   "property-filtering": [{"index":0,"backends":["lmdb","pyrex-transactional"],"codecs":["json","pickle","messagepack","protobuf"],"reason":"The example explicitly requires an authenticated mutable snapshot; LevelDB/plain PyRex cannot provide that guarantee."}],
-  "ontology": [{"index":2,"backends":["lmdb","leveldb","pyrex"],"codecs":["json","pickle","messagepack","protobuf"],"reason":"Pinned immutable claim-history selection is distinct from a mutable current snapshot. Claims remain serializer-neutral; graph configuration remains explicit."}],
+  "ontology": [{"index":3,"backends":["lmdb","leveldb","pyrex"],"codecs":["json","pickle","messagepack","protobuf"],"reason":"Pinned immutable claim-history selection is distinct from a mutable current snapshot. Claims remain serializer-neutral; graph configuration remains explicit."}],
   "ontology-graph": [
     {"index":0,"backends":["lmdb","pyrex-transactional"],"codecs":["json","pickle","messagepack","protobuf"],"reason":"Current-graph ontology projection requires an authenticated current snapshot."},
     {"index":1,"backends":["lmdb","pyrex-transactional"],"codecs":["json","pickle","messagepack","protobuf"],"reason":"Property-bearing current-graph projection requires a verifiable mutable snapshot and compatible value encoding."}
