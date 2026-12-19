@@ -503,6 +503,23 @@ matching ``SampledSubgraphBatch.to_pyg``); the dictionaries convert directly
 into ``torch_geometric`` bipartite blocks without a ``torch_geometric``
 dependency here.
 
+For explicit counts and optional temporal fields, use the same block layout::
+
+    from gestaltdb.sampling.blocks import message_blocks
+
+    for block in message_blocks(layered_batch, snapshot, masks=True):
+        src = node_features[block['src_nodes']]
+        dst = node_features[block['dst_nodes']]
+        edge = edge_features[block['edge_ids']]
+        senders, receivers = block['edge_index']
+
+``n_src`` and ``n_dst`` count the two distinct local frames, while ``n_edge``
+includes repeated draws. The optional ``src_mask``, ``dst_mask`` and
+``edge_mask`` are all true for these unpadded blocks. If present, borrowed
+``edge_version_ids``, ``valid_from_us``, ``valid_to_us`` and ``valid_to_open``
+follow the same edge occurrences as ``relation_ids``. Use the open-end mask
+when interpreting interval ends.
+
 Balanced quotas
 ~~~~~~~~~~~~~~~
 
