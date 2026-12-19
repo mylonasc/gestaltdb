@@ -758,6 +758,28 @@ would otherwise select the last row) and zero-fill the output. Type and
 relation padding is zero. Labels, weights, times and component offsets remain
 on the original batch in valid-prefix order.
 
+**Snapshot-bound feature tables.** Store numeric node and edge arrays as
+separate immutable NumPy files outside the snapshot directory. For instance,
+when producing features directly in snapshot order::
+
+    from gestaltdb.sampling.sidecars import bind_features, feature_rows, open_features
+
+    keys = feature_rows(snapshot, 'edge')
+    values = compute_features(keys.ids, keys.versions)
+    np.save('edges.npy', values)
+    bind_features(snapshot, 'edge', 'edges.npy', rows=keys)
+    edge_features = open_features(snapshot, 'edge', 'edges.npy')
+    e = frame.gather_edges(edge_features)
+
+Use ``'node'`` for node tables. For an existing table, pass its own
+``FeatureRows(ids, versions)`` in actual row order. Temporal edges require
+version IDs as well as external IDs. The producer is responsible for the
+association between keys and values. Binding creates ``edges.npy.json``
+exclusively; use a new path for revisions. Each worker should open once:
+validation scans the ordered IDs and entire file before returning a read-only
+map. Checksums detect stale or changed files, not untrusted producers. Keep
+the snapshot, manifest and table immutable throughout validation and use.
+
 ``sample_induced_subgraph`` draws nodes uniformly without replacement and
 returns every eligible edge induced by that node set. Relation and temporal
 filters apply before the ``max_edges`` cap; exceeding the cap raises instead of
