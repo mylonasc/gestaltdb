@@ -735,6 +735,29 @@ to the concatenated frame, so global IDs may repeat across components while
 each slice stays self-contained. Positive rows follow seed-group order and
 negative diagnostics are summed.
 
+**Static shapes for compiled steps.** Export just the topology before calling
+the compiled function. Choose fixed capacities or an ordered list of buckets::
+
+    fixed = batch.to_padded(max_nodes=513, max_edges=2048)
+    frame = batch.to_padded(buckets=[(129, 512), (513, 2048)])
+    x = frame.gather_nodes(node_features)
+    e = frame.gather_edges(edge_features)
+
+The first fitting bucket wins. Each capacity pair must increase at least one
+dimension without decreasing the other. Reserve one node even for exact edge
+fits: 513 slots hold 512 real nodes. Overflow raises ``ValueError``. Both
+endpoints of dummy edges point at the final node, so even unmasked scatter
+adds cannot touch real nodes. Use ``node_mask`` and ``edge_mask`` to exclude
+padding from pooling and loss (zero masked values before summing, divide by
+the valid count clamped to at least one). Inside JIT, keep the full shape.
+
+``PaddedTopology`` copies int64 topology and boolean masks. Its ``n_node`` and
+``n_edge`` count valid rows across all components. Gather on the host from
+snapshot-ordered tables: the helpers skip dummy global IDs (``-1``, which
+would otherwise select the last row) and zero-fill the output. Type and
+relation padding is zero. Labels, weights, times and component offsets remain
+on the original batch in valid-prefix order.
+
 ``sample_induced_subgraph`` draws nodes uniformly without replacement and
 returns every eligible edge induced by that node set. Relation and temporal
 filters apply before the ``max_edges`` cap; exceeding the cap raises instead of
