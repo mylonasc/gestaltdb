@@ -7,6 +7,7 @@ from gestaltdb.ontology import (
     Ontology,
     OntologyError,
     PropertyChain,
+    PropertyChainN,
     Reflexive,
     SubClassOf,
     TYPE_PREDICATE,
@@ -14,6 +15,7 @@ from gestaltdb.ontology import (
     compile_ontology,
 )
 from gestaltdb.reasoning import DatalogEngine, Fact, ReasoningLimits
+from gestaltdb.reasoning.model import Atom, Variable
 from tests.test_reasoning_engine import _reference
 
 
@@ -116,6 +118,70 @@ def test_cached_plans_evaluate_identically():
     assert Fact("a", "r", "c") in evaluate(plan, facts)
 
 
+def test_chain_n_compiles_one_ordered_rule_with_fresh_variables():
+    axiom = PropertyChainN(("ownsAccount", "holdsInstrument", "issuedBy"), "exposedToGroup")
+    plan = compile_ontology(Ontology("g", [axiom]))
+    rule, = plan.program.rules
+    assert rule.head == Atom(Variable("x0"), "exposedToGroup", Variable("x3"))
+    assert rule.body == (
+        Atom(Variable("x0"), "ownsAccount", Variable("x1")),
+        Atom(Variable("x1"), "holdsInstrument", Variable("x2")),
+        Atom(Variable("x2"), "issuedBy", Variable("x3")),
+    )
+    assert [(o.rule_id, o.axiom_id) for o in plan.origins] == [(rule.rule_id, axiom.axiom_id)]
+    assert rule.rule_id == f"ontology:{axiom.axiom_id}:forward"
+
+
+def test_chain_n_closure_respects_order_repetition_and_gaps():
+    steps = ("ownsAccount", "holdsInstrument", "issuedBy", "subsidiaryOf")
+    plan = compile_ontology(Ontology("g", [PropertyChainN(steps, "exposedToGroup")]))
+    facts = [Fact("fund", "ownsAccount", "acc"), Fact("acc", "holdsInstrument", "bond"),
+             Fact("bond", "issuedBy", "issuer"), Fact("issuer", "subsidiaryOf", "group")]
+    result = evaluate(plan, facts)
+    assert Fact("fund", "exposedToGroup", "group") in result
+    assert set(result.facts) == _reference(plan.program, facts)
+    assert not result.proofs.truncated
+    # Reversed composition order does not match the forward facts.
+    backward = compile_ontology(Ontology("g", [PropertyChainN(tuple(reversed(steps)), "exposedToGroup")]))
+    assert Fact("fund", "exposedToGroup", "group") not in evaluate(backward, facts)
+    # Repetition is legal and derives single-step joins.
+    repeated = compile_ontology(Ontology("g", [PropertyChainN(("hasParent", "hasParent"), "hasGrandparent")]))
+    lineage = evaluate(repeated, [Fact("a", "hasParent", "b"), Fact("b", "hasParent", "c")])
+    assert Fact("a", "hasGrandparent", "c") in lineage
+    # A missing middle link yields nothing, as do empty facts.
+    gapped = [fact for fact in facts if fact.predicate != "holdsInstrument"]
+    assert set(evaluate(plan, gapped).facts) == set(gapped)
+    assert evaluate(plan, []).facts == ()
+
+
+def test_chain_n_validates_bounds_order_and_membership():
+    assert PropertyChainN(("a", "b"), "c").steps == ("a", "b")
+    axiom = PropertyChainN(("a", "b", "c"), "d")
+    assert Ontology("o", [axiom, axiom]).axioms == (axiom,)
+    assert axiom.axiom_id != PropertyChainN(("c", "b", "a"), "d").axiom_id
+    for make in [lambda: PropertyChainN(("a",), "c"),
+                 lambda: PropertyChainN(tuple(f"p{i}" for i in range(9)), "c"),
+                 lambda: PropertyChainN(("a", ""), "c"),
+                 lambda: PropertyChainN((TYPE_PREDICATE, "a"), "c"),
+                 lambda: PropertyChainN(("a", "b"), TYPE_PREDICATE),
+                 lambda: PropertyChainN("ab", "c"),
+                 lambda: PropertyChainN((), "c")]:
+        with pytest.raises(OntologyError):
+            make()
+
+
+def test_legacy_two_link_chain_identity_is_unchanged():
+    legacy = PropertyChain("p", "q", "r")
+    assert legacy.axiom_id == "sha256:abc20509aa1d9e5f25a683e76cb3631a2a0c64e143a9844fdd1412f316646d02"
+    parallel = PropertyChainN(("p", "q"), "r")
+    assert parallel.axiom_id != legacy.axiom_id
+    plan = compile_ontology(Ontology("o", [legacy, parallel]))
+    assert len(plan.program.rules) == 2
+    bodies = {tuple(atom.predicate for atom in rule.body) for rule in plan.program.rules}
+    assert bodies == {("p", "q")}
+    assert {origin.axiom_id for origin in plan.origins} == {legacy.axiom_id, parallel.axiom_id}
+
+
 def test_rdf_chain_intersection_union_and_reflexive_rejection():
     pytest.importorskip("rdflib")
     from gestaltdb.ontology.adapters.rdf import RDFDocument, import_rdf
@@ -153,8 +219,8 @@ def test_rdf_chain_intersection_union_and_reflexive_rejection():
 
 
 @pytest.mark.parametrize("statement,match", [
-    ("ex:p owl:propertyChainAxiom ( ex:q ) .", "exactly two"),
-    ("ex:p owl:propertyChainAxiom ( ex:q ex:r ex:s ) .", "exactly two"),
+    ("ex:p owl:propertyChainAxiom ( ex:q ) .", "two to eight"),
+    ("ex:p owl:propertyChainAxiom ( ex:q1 ex:q2 ex:q3 ex:q4 ex:q5 ex:q6 ex:q7 ex:q8 ex:q9 ) .", "two to eight"),
     ("ex:A rdfs:subClassOf [ owl:unionOf ( ex:B ex:C ) ] .", "disjunctive superclass"),
     ("ex:p a owl:ReflexiveProperty .", "unscoped reflexivity"),
     ("[ owl:intersectionOf ( ex:A ) ] rdfs:subClassOf ex:C .", "at least two"),

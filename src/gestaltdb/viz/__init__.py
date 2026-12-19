@@ -51,10 +51,10 @@ from .reasoning import (
     INFERENCE_DASH,
     claim_explanation_graph,
     inference_audit_graph,
-    ontology_graph,
     proof_explanation_graph,
     support_set_graph,
 )
+from .ontology_ir import ontology_graph
 
 __all__ = [
     "DEFAULT_ABSOLUTE_CEILING_MULTIPLIER",
