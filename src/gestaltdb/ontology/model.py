@@ -128,6 +128,34 @@ class PropertyChain(_Axiom):
 
 
 @dataclass(frozen=True)
+class PropertyChainN(_Axiom):
+    """Ordered role composition of 2..8 links, in declaration order.
+
+    ``PropertyChainN((p1, ..., pn), r)`` compiles to
+    ``r(X0, Xn) :- p1(X0, X1), ..., pn(X(n-1), Xn)`` with fresh intermediate
+    variables. Step order is significant and repetition is allowed; the legacy
+    two-link ``PropertyChain`` value keeps its own identity.
+    """
+
+    steps: tuple[str, ...]
+    result: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.steps, (tuple, list)):
+            raise OntologyError("chain steps must be a tuple or list")
+        if not 2 <= len(self.steps) <= 8:
+            raise OntologyError("chain steps must contain between 2 and 8 properties")
+        for step in self.steps:
+            _identifier(step, "step")
+            if step == TYPE_PREDICATE:
+                raise OntologyError("rdf:type is reserved for class membership")
+        _identifier(self.result, "result")
+        if self.result == TYPE_PREDICATE:
+            raise OntologyError("rdf:type is reserved for class membership")
+        object.__setattr__(self, "steps", tuple(self.steps))
+
+
+@dataclass(frozen=True)
 class IntersectionSubClassOf(_Axiom):
     """Named conjunction on the left: members share one Horn-safe implication.
 
@@ -180,15 +208,94 @@ class Reflexive(_Axiom):
     _property_fields: ClassVar[tuple[str, ...]] = ("property",)
 
 
+@dataclass(frozen=True)
+class _NamedRestriction(_Axiom):
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        for field in fields(self):
+            if getattr(self, field.name).startswith((
+                '_:', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
+                'http://www.w3.org/2000/01/rdf-schema#', 'http://www.w3.org/2002/07/owl#',
+                'http://www.w3.org/2001/XMLSchema#',
+            )):
+                raise OntologyError(f'{field.name} must be a named non-builtin term')
+
+
+@dataclass(frozen=True)
+class OnlyRestriction(_NamedRestriction):
+    """Named allValuesFrom direction: ``T(x,S) AND P(x,y) -> T(y,D)``.
+
+    Classifies existing fillers of members of ``subclass``; it never
+    generates a filler for a member that has none.
+    """
+
+    subclass: str
+    property: str
+    filler_class: str
+    _property_fields: ClassVar[tuple[str, ...]] = ("property",)
+
+
+@dataclass(frozen=True)
+class ValueRestriction(_NamedRestriction):
+    """Named hasValue direction: ``T(x,S) -> P(x,value)``.
+
+    The value is a named entity constant; literal-typed values stay in the
+    typed evaluation layer and are not compiled here.
+    """
+
+    subclass: str
+    property: str
+    value: str
+    _property_fields: ClassVar[tuple[str, ...]] = ("property",)
+
+
+@dataclass(frozen=True)
+class SelfRestriction(_NamedRestriction):
+    """Named hasSelf direction: ``T(x,S) -> P(x,x)`` for members of ``scope``."""
+
+    scope: str
+    property: str
+    _property_fields: ClassVar[tuple[str, ...]] = ("property",)
+
+
+@dataclass(frozen=True)
+class ClassifyFromValue(_NamedRestriction):
+    """Explicit converse of ``ValueRestriction``: ``P(x,value) -> T(x,C)``.
+
+    The reverse classification direction is only active when this axiom is
+    declared; a ``ValueRestriction`` never implies it.
+    """
+
+    class_id: str
+    property: str
+    value: str
+    _property_fields: ClassVar[tuple[str, ...]] = ("property",)
+
+
+@dataclass(frozen=True)
+class ClassifyFromSelf(_NamedRestriction):
+    """Explicit converse of ``SelfRestriction``: ``P(x,x) -> T(x,C)``.
+
+    Only observed self edges classify; an edge between distinct individuals
+    never does.
+    """
+
+    class_id: str
+    property: str
+    _property_fields: ClassVar[tuple[str, ...]] = ("property",)
+
+
 Axiom = (
     SubClassOf | SubPropertyOf | EquivalentClasses | EquivalentProperties |
     Domain | Range | InverseOf | Symmetric | Transitive |
-    PropertyChain | IntersectionSubClassOf | UnionSubClassOf | Reflexive
+    PropertyChain | PropertyChainN | IntersectionSubClassOf | UnionSubClassOf | Reflexive |
+    OnlyRestriction | ValueRestriction | SelfRestriction | ClassifyFromValue | ClassifyFromSelf
 )
 _SUPPORTED = frozenset({
     SubClassOf, SubPropertyOf, EquivalentClasses, EquivalentProperties,
     Domain, Range, InverseOf, Symmetric, Transitive,
-    PropertyChain, IntersectionSubClassOf, UnionSubClassOf, Reflexive,
+    PropertyChain, PropertyChainN, IntersectionSubClassOf, UnionSubClassOf, Reflexive,
+    OnlyRestriction, ValueRestriction, SelfRestriction, ClassifyFromValue, ClassifyFromSelf,
 })
 
 

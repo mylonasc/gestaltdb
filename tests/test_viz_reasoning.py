@@ -8,6 +8,7 @@ from gestaltdb.inference import export_inference
 from gestaltdb.ontology.model import (
     Ontology,
     PropertyChain,
+    PropertyChainN,
     SubClassOf,
     SubPropertyOf,
     UnionSubClassOf,
@@ -36,10 +37,16 @@ from gestaltdb.viz.ir import VizCapExceededError
 from gestaltdb.viz.reasoning import (
     claim_explanation_graph,
     inference_audit_graph,
-    ontology_graph,
     proof_explanation_graph,
     support_set_graph,
 )
+from gestaltdb.viz.ontology_ir import ontology_graph
+
+
+def test_legacy_ontology_graph_import():
+    from gestaltdb.viz.reasoning import ontology_graph as legacy_builder
+
+    assert legacy_builder is ontology_graph
 from tests.test_temporal_as_of import _MetadataStore
 
 
@@ -183,10 +190,11 @@ def test_ontology_graph_hierarchy_and_reification():
         SubPropertyOf("likes", "knows"),
         UnionSubClassOf(("Cat", "Dog"), "Pet"),
         PropertyChain("a", "b", "c"),
+        PropertyChainN(("x", "y", "z"), "w"),
     ])
     viz = ontology_graph(ontology)
     assert viz.meta["builder"] == "from_ontology"
-    assert viz.meta["axiom_count"] == 5
+    assert viz.meta["axiom_count"] == 6
     by_id = {node.id: node for node in viz.nodes}
     assert by_id["Cat"].labels == ("class",)
     assert by_id["likes"].labels == ("property",)
@@ -194,9 +202,10 @@ def test_ontology_graph_hierarchy_and_reification():
     types = sorted(edge.type for edge in viz.edges)
     assert "rdfs:subClassOf" in types
     assert "unionSubClassOf" in types
-    # Property chains reify into one axiom node with three edges.
+    # Property chains reify into axiom nodes: one per chain axiom.
     axiom_nodes = [node for node in viz.nodes if node.labels == ("axiom",)]
-    assert len(axiom_nodes) == 1
+    assert len(axiom_nodes) == 2
+    assert sum(1 for edge in viz.edges if edge.type.startswith("chainStep")) == 3
     figure = visualize_ontology(ontology, options=VizOptions(node_label_property="label", edge_labels="all"))
     svg = figure.as_svg()
     assert "Cat" in svg and "rdfs:subClassOf" in svg
