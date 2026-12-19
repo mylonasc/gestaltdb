@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 0.18.0 — GraphML batch handoff and ontology identity
+
+- Added the single-GPU GraphML batch handoff: finite, cancellable
+  `AsyncBatchFeeder` epochs; fixed/bucketed `to_padded` topology with isolated
+  sink padding and masked gathers; snapshot-bound NumPy feature sidecars with
+  ordered-key, identity and checksum validation; message-block counts, masks
+  and temporal metadata; and checked contiguous COO/CSR `topology_arrays` with
+  int32/int64 widths and DLPack lifetime tests across PyTorch, JAX and
+  TensorFlow. Reference CPU/CUDA benchmarks measure copy and step cost; pinned
+  staging remains caller-managed after the reference workload showed no
+  end-to-end benefit.
+- Added ontology identity declarations and richer Horn expressiveness
+  (OID-01..OID-08): functional and inverse-functional properties, class-scoped
+  composite keys, historical identity replay and explanation, ordered property
+  chains of two to eight links, universal/fixed-value/self restrictions, and
+  offline RDF import of equality declarations kept separate from compiled
+  rules. Added the counterparty reconciliation guide and ontology chain
+  visualization builders.
+- Added explicit-denial typed premises, signed finite-range evaluation with
+  per-segment support, pinned conflict evidence with selected source versions,
+  and RDF object-property disjointness import for validation.
+- Added the read-only graph introspection API: `summary()`, label/type
+  discovery, count distributions, and `schema()` with indexed filter reuse.
+- Preserved sampler source paths, repaired TarKG snapshot creation, and
+  completed TarKG embedding/edge provenance inspection examples.
+- Reorganized documentation into capability-oriented learning paths with
+  executable examples, responsive tables, glossary tooltips and refreshed
+  agent-facing references.
+
 ## 0.17.0 — bounded historical authentication and native batching
 
 - Added bounded, scope-local temporal commit reuse with exact store/decoder
