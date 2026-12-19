@@ -503,6 +503,23 @@ matching ``SampledSubgraphBatch.to_pyg``); the dictionaries convert directly
 into ``torch_geometric`` bipartite blocks without a ``torch_geometric``
 dependency here.
 
+For explicit counts and optional temporal fields, use the same block layout::
+
+    from gestaltdb.sampling.blocks import message_blocks
+
+    for block in message_blocks(layered_batch, snapshot, masks=True):
+        src = node_features[block['src_nodes']]
+        dst = node_features[block['dst_nodes']]
+        edge = edge_features[block['edge_ids']]
+        senders, receivers = block['edge_index']
+
+``n_src`` and ``n_dst`` count the two distinct local frames, while ``n_edge``
+includes repeated draws. The optional ``src_mask``, ``dst_mask`` and
+``edge_mask`` are all true for these unpadded blocks. If present, borrowed
+``edge_version_ids``, ``valid_from_us``, ``valid_to_us`` and ``valid_to_open``
+follow the same edge occurrences as ``relation_ids``. Use the open-end mask
+when interpreting interval ends.
+
 Balanced quotas
 ~~~~~~~~~~~~~~~
 
@@ -734,6 +751,85 @@ and ``graph_edge_offsets`` mark each component's rows; local IDs are rebased
 to the concatenated frame, so global IDs may repeat across components while
 each slice stays self-contained. Positive rows follow seed-group order and
 negative diagnostics are summed.
+
+**Tensor handoff and ownership.** For local topology only, select contiguous
+COO or sender-major CSR and a checked integer width::
+
+    from gestaltdb.sampling.layout import topology_arrays
+
+    csr = topology_arrays(batch, layout='csr', dtype='int32')
+    relations = batch.edge_relation_ids[csr['edge_order']]
+    indices = torch.from_dlpack(csr['indices'])
+
+``indptr`` indexes local sender rows; ``indices`` contains local receivers.
+CSR allocates offsets, a stable permutation and reordered edge IDs and columns.
+COO borrows compatible writable arrays. Casts, read-only maps, non-contiguous
+or misaligned views require copies. Consume NumPy arrays directly with
+``torch.from_dlpack`` or ``jax.dlpack.from_dlpack``. TensorFlow's experimental
+import takes a fresh single-use ``array.__dlpack__()`` capsule. JAX alignment
+and x64 settings can force copies or narrowing. Check masks separately:
+boolean DLPack support depends on the consumer. Use normal tensor conversion
+for unsupported dtypes. DLPack shares storage within a process; transferring
+to a GPU still moves bytes.
+
+* ``to_numpy`` exposes original buffers. ``to_arrow`` can borrow primitive
+  contiguous columns; strided triple columns, strings, packed booleans and
+  generated offsets may allocate.
+* ``to_pyg`` stacks endpoints into a new matrix. ``to_pyg_blocks`` builds
+  local frames before conversion. Matching CPU tensor dtypes may alias NumPy.
+  ``to_dgl`` also constructs graph storage. Version strings are copied.
+* ``to_tf_gnns`` converts each field, including strings and new scalar-count
+  vectors. Treat conversion and device placement as potential copies.
+
+Keep mapped files immutable and open while views are live. Reopen maps per
+worker; transfer owned arrays through worker queues, never raw capsules.
+Avoid mutating borrowed buffers. Keep pinned staging slots alive and wait for
+the copy stream's completion event before reuse, including during cancellation.
+
+**Static shapes for compiled steps.** Export just the topology before calling
+the compiled function. Choose fixed capacities or an ordered list of buckets::
+
+    fixed = batch.to_padded(max_nodes=513, max_edges=2048)
+    frame = batch.to_padded(buckets=[(129, 512), (513, 2048)])
+    x = frame.gather_nodes(node_features)
+    e = frame.gather_edges(edge_features)
+
+The first fitting bucket wins. Each capacity pair must increase at least one
+dimension without decreasing the other. Reserve one node even for exact edge
+fits: 513 slots hold 512 real nodes. Overflow raises ``ValueError``. Both
+endpoints of dummy edges point at the final node, so even unmasked scatter
+adds cannot touch real nodes. Use ``node_mask`` and ``edge_mask`` to exclude
+padding from pooling and loss (zero masked values before summing, divide by
+the valid count clamped to at least one). Inside JIT, keep the full shape.
+
+``PaddedTopology`` copies int64 topology and boolean masks. Its ``n_node`` and
+``n_edge`` count valid rows across all components. Gather on the host from
+snapshot-ordered tables: the helpers skip dummy global IDs (``-1``, which
+would otherwise select the last row) and zero-fill the output. Type and
+relation padding is zero. Labels, weights, times and component offsets remain
+on the original batch in valid-prefix order.
+
+**Snapshot-bound feature tables.** Store numeric node and edge arrays as
+separate immutable NumPy files outside the snapshot directory. For instance,
+when producing features directly in snapshot order::
+
+    from gestaltdb.sampling.sidecars import bind_features, feature_rows, open_features
+
+    keys = feature_rows(snapshot, 'edge')
+    values = compute_features(keys.ids, keys.versions)
+    np.save('edges.npy', values)
+    bind_features(snapshot, 'edge', 'edges.npy', rows=keys)
+    edge_features = open_features(snapshot, 'edge', 'edges.npy')
+    e = frame.gather_edges(edge_features)
+
+Use ``'node'`` for node tables. For an existing table, pass its own
+``FeatureRows(ids, versions)`` in actual row order. Temporal edges require
+version IDs as well as external IDs. The producer is responsible for the
+association between keys and values. Binding creates ``edges.npy.json``
+exclusively; use a new path for revisions. Each worker should open once:
+validation scans the ordered IDs and entire file before returning a read-only
+map. Checksums detect stale or changed files, not untrusted producers. Keep
+the snapshot, manifest and table immutable throughout validation and use.
 
 ``sample_induced_subgraph`` draws nodes uniformly without replacement and
 returns every eligible edge induced by that node set. Relation and temporal

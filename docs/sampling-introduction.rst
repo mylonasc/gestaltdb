@@ -133,3 +133,28 @@ artifact lifetime, :doc:`performance` for build/load/draw measurement, and
 :doc:`typed-sampling` for the complete API and format contracts. Snapshot
 construction materializes source data; memmap is not an out-of-core build or a
 hard memory limit. Check :doc:`api` for exact signatures.
+
+Prefetch a finite epoch
+-----------------------
+
+Give one background producer exclusive use of its sampler engine. For example,
+with ``seed_groups`` containing batches of compact edge IDs::
+
+    from gestaltdb.sampling import AsyncBatchFeeder
+
+    epoch = (engine.sample_subgraph(ids, fanouts=[8]) for ids in seed_groups)
+    with AsyncBatchFeeder(epoch.__next__, max_prefetch=2) as batches:
+        for batch in batches:
+            train_step(batch)
+
+The feeder delivers results in order until the producer raises ``StopIteration``.
+Other producer errors surface after earlier batches. The depth includes the
+active draw but excludes batches retained by the consumer or producer itself.
+Leaving the context cancels queued work and wakes waiting consumers. A running
+callback cannot be interrupted: ``stop()`` waits up to five seconds, so keep
+resources alive until the worker exits and bound any blocking I/O.
+
+Run ``python -m benchmarks.graphml`` from the repository to compare identical
+seeded epochs with synchronous and prefetched draws. The benchmark simulates
+compute with sleep; peak traced allocations come from a separate pass and
+exclude snapshot and feature setup. These are not GPU timings or process RSS.

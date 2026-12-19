@@ -3,10 +3,58 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TypedDict
+from typing import NamedTuple, Sequence, TypedDict
 
 import numpy as np
-from ._arrays import BoolArray, FloatArray, IntArray, StringArray
+from ._arrays import BoolArray, FloatArray, IntArray, ScalarT, StringArray, TypedArray
+
+
+def _gather(table: TypedArray[ScalarT], ids: IntArray, count: int) -> TypedArray[ScalarT]:
+    rows = ids[:count]
+    if table.ndim == 0 or (rows.size and (rows.min() < 0 or rows.max() >= len(table))):
+        raise ValueError("feature table does not cover the requested snapshot IDs")
+    result = np.zeros((len(ids), *table.shape[1:]), dtype=table.dtype)
+    result[:count] = table[rows]
+    return result
+
+
+class PaddedTopology(NamedTuple):
+    """Static COO frame. Only the first n_node and n_edge rows carry data."""
+
+    node_ids_global: IntArray
+    node_type_ids: IntArray
+    senders: IntArray
+    receivers: IntArray
+    edge_ids_global: IntArray
+    edge_relation_ids: IntArray
+    node_mask: BoolArray
+    edge_mask: BoolArray
+    n_node: int
+    n_edge: int
+
+    def gather_nodes(self, table: TypedArray[ScalarT]) -> TypedArray[ScalarT]:
+        """Gather real snapshot node rows on the host and zero-fill padding."""
+        return _gather(table, self.node_ids_global, self.n_node)
+
+    def gather_edges(self, table: TypedArray[ScalarT]) -> TypedArray[ScalarT]:
+        """Gather real snapshot edge rows on the host and zero-fill padding."""
+        return _gather(table, self.edge_ids_global, self.n_edge)
+
+
+def _capacity(nodes: int, edges: int, buckets: Sequence[tuple[int, int]]) -> tuple[int, int]:
+    previous = (0, 0)
+    selected = None
+    for n, e in buckets:
+        if any(isinstance(v, bool) or not isinstance(v, int) for v in (n, e)):
+            raise ValueError("bucket capacities must be integers")
+        if n < 1 or n < previous[0] or e < previous[1] or (n, e) == previous:
+            raise ValueError("buckets must grow monotonically from at least (1, 0)")
+        previous = (n, e)
+        if selected is None and n > nodes and e >= edges:
+            selected = previous
+    if selected is None:
+        raise ValueError(f"no bucket fits {nodes} nodes plus one sink and {edges} edges")
+    return selected
 
 
 class _RequiredNumpyBatch(TypedDict):
@@ -105,6 +153,50 @@ class SampledSubgraphBatch:
     def n_edges(self) -> int:
         """Number of edge rows in this batch (global edge ID space size)."""
         return int(self.edge_ids_global.size)
+
+    def to_padded(
+        self,
+        *,
+        max_nodes: int | None = None,
+        max_edges: int | None = None,
+        buckets: Sequence[tuple[int, int]] | None = None,
+    ) -> PaddedTopology:
+        """Copy topology to fixed capacities or the first fitting (node, edge) bucket.
+
+        Node capacity includes one reserved sink. Overflow raises ValueError.
+        Labels, weights, component offsets and temporal data stay on this batch.
+        """
+        if buckets is None:
+            if max_nodes is None or max_edges is None:
+                raise ValueError("supply both max_nodes and max_edges or buckets")
+            buckets = [(max_nodes, max_edges)]
+        elif max_nodes is not None or max_edges is not None:
+            raise ValueError("choose fixed capacities or buckets, not both")
+        n, e = self.n_nodes, self.n_edges
+        nodes, edges = _capacity(n, e, buckets)
+        for indices in (self.senders, self.receivers):
+            if indices.size and (indices.min() < 0 or indices.max() >= n):
+                raise ValueError("edge endpoint outside the real node frame")
+
+        def pad(values: IntArray, count: int, capacity: int, fill: int = 0) -> IntArray:
+            if values.shape != (count,) or values.dtype.kind not in "iu":
+                raise ValueError("expected aligned one-dimensional integer topology arrays")
+            result = np.full(capacity, fill, dtype=np.int64)
+            result[:count] = values
+            return result
+
+        return PaddedTopology(
+            node_ids_global=pad(self.node_ids_global, n, nodes, -1),
+            node_type_ids=pad(self.node_type_ids, n, nodes),
+            senders=pad(self.senders, e, edges, nodes - 1),
+            receivers=pad(self.receivers, e, edges, nodes - 1),
+            edge_ids_global=pad(self.edge_ids_global, e, edges, -1),
+            edge_relation_ids=pad(self.edge_relation_ids, e, edges),
+            node_mask=np.arange(nodes) < n,
+            edge_mask=np.arange(edges) < e,
+            n_node=n,
+            n_edge=e,
+        )
 
     def to_numpy(self) -> NumpyBatch:
         """Return arrays without framework-specific conversion.

@@ -80,6 +80,38 @@ def test_blocks_handle_empty_layers(snapshot):
     assert block["dst_nodes"].tolist() == [3]
 
 
+def test_message_blocks_keep_occurrence_order(snapshot):
+    from gestaltdb.sampling.blocks import message_blocks
+
+    batch = SamplerEngine(snapshot, seed=5).sample_layers(
+        [0], [NeighborSamplingSpec(fanout=7, direction="out", replace=True)]
+    )
+    layer = batch.layers[0]
+    layer.valid_from_us = 100 * layer.edge_indices
+    layer.valid_to_open = layer.edge_indices == 0
+    frame = message_blocks(batch, snapshot, masks=True)[0]
+    assert frame['n_src'] == len(set(layer.neighbor_nodes))
+    assert frame['n_dst'] == 1
+    assert frame['n_edge'] == 7
+    assert frame['edge_mask'].all()
+    np.testing.assert_array_equal(frame['valid_from_us'], frame['edge_ids'] * 100)
+    np.testing.assert_array_equal(frame['valid_to_open'], frame['edge_ids'] == 0)
+    layer.valid_from_us = layer.valid_from_us[:-1]
+    with pytest.raises(ValueError, match='valid_from_us'):
+        message_blocks(batch, snapshot)
+
+
+def test_message_blocks_keep_isolated_destinations(snapshot):
+    from gestaltdb.sampling.blocks import message_blocks
+
+    batch = SamplerEngine(snapshot, seed=7).sample_layers(
+        [3], [NeighborSamplingSpec(fanout=2, direction="out")]
+    )
+    frame = message_blocks(batch, snapshot)[0]
+    assert (frame['n_src'], frame['n_dst'], frame['n_edge']) == (0, 1, 0)
+    assert 'valid_from_us' not in frame and 'edge_mask' not in frame
+
+
 def test_blocks_are_deterministic_for_seed(snapshot):
     kwargs = {"seed_nodes": [0], "layers": [NeighborSamplingSpec(fanout=2)]}
     first = SamplerEngine(snapshot, seed=11).sample_layers(**kwargs).to_blocks(
