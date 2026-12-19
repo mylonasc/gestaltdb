@@ -735,6 +735,40 @@ to the concatenated frame, so global IDs may repeat across components while
 each slice stays self-contained. Positive rows follow seed-group order and
 negative diagnostics are summed.
 
+**Tensor handoff and ownership.** For local topology only, select contiguous
+COO or sender-major CSR and a checked integer width::
+
+    from gestaltdb.sampling.layout import topology_arrays
+
+    csr = topology_arrays(batch, layout='csr', dtype='int32')
+    relations = batch.edge_relation_ids[csr['edge_order']]
+    indices = torch.from_dlpack(csr['indices'])
+
+``indptr`` indexes local sender rows; ``indices`` contains local receivers.
+CSR allocates offsets, a stable permutation and reordered edge IDs and columns.
+COO borrows compatible writable arrays. Casts, read-only maps, non-contiguous
+or misaligned views require copies. Consume NumPy arrays directly with
+``torch.from_dlpack`` or ``jax.dlpack.from_dlpack``. TensorFlow's experimental
+import takes a fresh single-use ``array.__dlpack__()`` capsule. JAX alignment
+and x64 settings can force copies or narrowing. Check masks separately:
+boolean DLPack support depends on the consumer. Use normal tensor conversion
+for unsupported dtypes. DLPack shares storage within a process; transferring
+to a GPU still moves bytes.
+
+* ``to_numpy`` exposes original buffers. ``to_arrow`` can borrow primitive
+  contiguous columns; strided triple columns, strings, packed booleans and
+  generated offsets may allocate.
+* ``to_pyg`` stacks endpoints into a new matrix. ``to_pyg_blocks`` builds
+  local frames before conversion. Matching CPU tensor dtypes may alias NumPy.
+  ``to_dgl`` also constructs graph storage. Version strings are copied.
+* ``to_tf_gnns`` converts each field, including strings and new scalar-count
+  vectors. Treat conversion and device placement as potential copies.
+
+Keep mapped files immutable and open while views are live. Reopen maps per
+worker; transfer owned arrays through worker queues, never raw capsules.
+Avoid mutating borrowed buffers. Keep pinned staging slots alive and wait for
+the copy stream's completion event before reuse, including during cancellation.
+
 **Static shapes for compiled steps.** Export just the topology before calling
 the compiled function. Choose fixed capacities or an ordered list of buckets::
 
