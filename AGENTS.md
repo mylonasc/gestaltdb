@@ -4,6 +4,14 @@ This repository contains `gestaltdb`, a pure Python graph database toolkit for a
 
 Use this file when you are an agent trying to understand or modify the library with minimal probing. For runnable snippets, see `EXAMPLES.md`. For user-facing narrative docs, see `docs/`.
 
+<!-- BEGIN TEMPORARY GRAPHML EPIC #588 -->
+## GraphML-oriented improvements (#588)
+
+- For [epic #588](https://github.com/mylonasc/gestaltdb/issues/588) and its sub-issues, follow the revised scope in [EPIC_ML-FEATURES_191226.md](EPIC_ML-FEATURES_191226.md).
+- Create feature branches from `integration/graphml-oriented-improvements` and target that branch for all epic pull requests.
+- When the integration branch is ready to merge into `main`, delete `EPIC_ML-FEATURES_191226.md` and this entire block, including both markers, in a final commit on the integration branch before merging.
+<!-- END TEMPORARY GRAPHML EPIC #588 -->
+
 ## Start Here
 
 - Component/application map and integration boundaries: `docs/architecture.rst`.
