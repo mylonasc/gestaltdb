@@ -783,8 +783,10 @@ to a GPU still moves bytes.
 
 Keep mapped files immutable and open while views are live. Reopen maps per
 worker; transfer owned arrays through worker queues, never raw capsules.
-Avoid mutating borrowed buffers. Keep pinned staging slots alive and wait for
-the copy stream's completion event before reuse, including during cancellation.
+Avoid mutating borrowed buffers. GestaltDB does not ship a pinned-staging
+wrapper: a reference CUDA benchmark measured no end-to-end benefit, so stage
+pins in your own loop. Keep pinned slots alive and wait for the copy stream's
+completion event before reuse, including during cancellation.
 
 **Static shapes for compiled steps.** Export just the topology before calling
 the compiled function. Choose fixed capacities or an ordered list of buckets::
