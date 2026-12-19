@@ -130,6 +130,7 @@ class CanonicalMapping:
         if not isinstance(self.justifications, (tuple, list)):
             raise ReasoningError("justifications must be a tuple or list")
         justified = {representative for representative, _ in self.classes}
+        done = set()
         table = []
         for representative, links in self.justifications:
             _text(representative, "justified representative")
@@ -137,8 +138,9 @@ class CanonicalMapping:
                 raise ReasoningError("justifications must reference known classes")
             if not isinstance(links, (tuple, list)) or not all(isinstance(link, SameAs) for link in links):
                 raise ReasoningError("justifications must list SameAs links")
-            if representative in [done for done, _ in table]:
+            if representative in done:
                 raise ReasoningError("duplicate justification")
+            done.add(representative)
             table.append((representative, tuple(sorted(set(links)))))
         object.__setattr__(self, "justifications", tuple(sorted(table)))
         if not isinstance(self.conflicts, (tuple, list)) or not all(
@@ -206,6 +208,10 @@ def canonicalize(facts: Iterable[TypedFact], links: Iterable[SameAs | DifferentF
     removal can only split classes at the next rebuild. Functional conflicts
     first generate explicit links, then participate like asserted ones.
     """
+    return _canonicalize(facts, links, scope=scope, max_entities=max_entities, cancel=cancel)
+
+
+def _canonicalize(facts, links, *, scope, max_entities, cancel, charge=None) -> CanonicalMapping:
     if not isinstance(scope, EqualityScope):
         raise ReasoningError("scope must be an EqualityScope")
     if isinstance(max_entities, bool) or not isinstance(max_entities, int) or max_entities < 1:
@@ -221,6 +227,8 @@ def canonicalize(facts: Iterable[TypedFact], links: Iterable[SameAs | DifferentF
         asserted = list(links)
     except TypeError as exc:
         raise ReasoningError("links must be iterable") from exc
+    if charge is not None:
+        charge(len(items) + len(asserted))
     generated: list[SameAs] = []
     different: list[DifferentFrom] = []
     functional: list[str] = []
@@ -246,6 +254,8 @@ def canonicalize(facts: Iterable[TypedFact], links: Iterable[SameAs | DifferentF
                 generated.append(SameAs(first, second))
     entities: set[str] = set()
     for fact in items:
+        if charge is not None:
+            charge(len(fact.values))
         for value in fact.values:
             if isinstance(value, str):
                 entities.add(value)
@@ -286,6 +296,8 @@ def canonicalize(facts: Iterable[TypedFact], links: Iterable[SameAs | DifferentF
     for link in sorted(set(different)):
         if find(link.left) == find(link.right):
             root = find(link.left)
+            if charge is not None:
+                charge(len(evidence[root]) + 1)
             support = sorted(set(evidence[root]) | {link},
                              key=lambda item: (type(item).__name__, item.left, item.right))
             conflicts.append(InequalityConflict(link.left, link.right, min(members_by_root[root]),

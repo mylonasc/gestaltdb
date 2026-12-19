@@ -409,7 +409,7 @@ def visualize_ontology(
     premises are never dropped. Union members each imply the superclass
     and stay direct edges.
     """
-    from .reasoning import ontology_graph
+    from .ontology_ir import ontology_graph
 
     resolved = _resolve_caps(options, caps)
     return _finish(
