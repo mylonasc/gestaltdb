@@ -178,7 +178,7 @@ class EpistemicEngine:
     # -- modal evaluation ---------------------------------------------------
 
     def entails(self, view: GraphReadView, agent: str, proposition: object, mode: str, *, world: str,
-                max_depth: int = 4, max_states: int = 1_000) -> ModalEntailmentResult:
+                max_depth: int = 4, max_states: int = 1_000, canonical_mapping: Any = None) -> ModalEntailmentResult:
         """Evaluate a bounded modal proposition under one pinned read view.
 
         Takes an already-pinned view instead of constructing one, so the
@@ -206,4 +206,5 @@ class EpistemicEngine:
         return evaluate_modal(
             view, expression, world=world,
             max_depth=max_depth, max_states=max_states,
+            canonical_mapping=canonical_mapping,
         )

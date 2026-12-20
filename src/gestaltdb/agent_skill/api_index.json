@@ -1,6 +1,6 @@
 {
   "generated_from": {
-    "src/gestaltdb/epistemic_engine.py": "8f56834b699511fab83ac58dbaba46f474adddd5e37d37b74cd91b6a9efa1bd5",
+    "src/gestaltdb/epistemic_engine.py": "9ce7e8632d2dd6669ed72bfd0b06940f1695cf80182aaac6d9f84c53a6f6942d",
     "src/gestaltdb/graphdb.py": "0e264ab53e1003e240bff3674cabcdfea38e39d0d8eafb4eb40cdbe219cee86d",
     "src/gestaltdb/introspection.py": "ccf27b150f5d5fdf1e0f35d0b4bad5df184842399509e10070e8bd1a86a47f24",
     "src/gestaltdb/rules_engine.py": "7c30568cc48109f4ba39afe6b9561a338d198a923642d93066452e8137efbd15",
@@ -464,7 +464,7 @@
       "line": 180,
       "name": "epistemic.entails",
       "returns": "",
-      "signature": "epistemic.entails(view: GraphReadView, agent: str, proposition: object, mode: str, world: str, max_depth: int=4, max_states: int=1000)",
+      "signature": "epistemic.entails(view: GraphReadView, agent: str, proposition: object, mode: str, world: str, max_depth: int=4, max_states: int=1000, canonical_mapping: Any=None)",
       "summary": "Evaluate a bounded modal proposition under one pinned read view.",
       "topic": "epistemic"
     },
