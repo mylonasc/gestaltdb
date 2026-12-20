@@ -43,13 +43,12 @@ and its measured results describe the full-record source only.
 Admission, selection and identity
 ---------------------------------
 
-The adapter requires an initialized managed database, plain nontransactional
-PyRex, Arrow and the existing native scan runtime capability gate
-(``pyrex-rocksdb>=0.5.0``). Unsupported backends or transactional handles fail
-explicitly; there is no Python fallback or automatic storage choice. PyRex 0.6.0
-exposes scan methods on transactional handles too, but this adapter deliberately
-does not admit that distinct source/snapshot path without its own conformance
-and capability audit. Merely finding a method is not source authentication.
+The adapter requires an initialized managed database and plain nontransactional
+PyRex with native scan support. Install ``gestaltdb[rocksdb,arrow]``; the RocksDB
+extra requires ``pyrex-rocksdb>=0.7.1``. Unsupported backends or transactional
+handles fail explicitly; there is no Python fallback or automatic storage
+choice. Raw scans on transactional handles do not qualify those handles for
+this adapter. Merely finding a method is not source authentication.
 
 A pass holds the database temporal writer guard while it verifies the source,
 creates the native scan snapshot, validates every row and resolves/filters
@@ -206,8 +205,10 @@ to this source. Native index-locator admission is described separately in
 :doc:`reasoning-native-locator-claims`. These measurements do not cover
 transactional claim admission, support maintenance or publication.
 
-Reproduce from a clean committed tree, writing output outside the checkout:
+To rerun on current source, use a clean committed tree and write output outside
+the checkout. To reproduce the historical measurements, use the source and
+runtimes recorded in the original reports instead:
 
 .. code-block:: console
 
-   uv run --extra backends --extra arrow --with 'pyrex-rocksdb>=0.5.0' python -m benchmarks.reasoning_frontier_pipeline --rows 100000 --shape selective --backend pyrex --methods indexed-python native-authenticated --caches first warm --repeats 3 --timeout 120 --output /tmp/opencode/native-admitted-selective.json
+   uv run --extra backends --extra arrow python -m benchmarks.reasoning_frontier_pipeline --rows 100000 --shape selective --backend pyrex --methods indexed-python native-authenticated --caches first warm --repeats 3 --timeout 120 --output /tmp/opencode/native-admitted-selective.json

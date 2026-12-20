@@ -1,4 +1,4 @@
-"""Deterministic visualization intermediate representation (VIZ-01).
+"""Deterministic payloads for graph visualization.
 
 Every visualization surface (static HTML files, Jupyter cells, client-side
 PNG/SVG/JSON export) renders the same JSON payload produced here. Builders
@@ -239,11 +239,11 @@ DEFAULT_ABSOLUTE_CEILING_MULTIPLIER = 2
 
 
 class VizCapExceededError(ValueError):
-    """Raised when a payload exceeds its absolute ceiling (VIZ-07)."""
+    """Raised when a payload exceeds its absolute ceiling."""
 
 
 class TruncationWarning(UserWarning):
-    """Emitted when caps deterministically drop nodes or edges (VIZ-07)."""
+    """Emitted when caps deterministically drop nodes or edges."""
 
 
 @dataclass(frozen=True)

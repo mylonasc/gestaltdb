@@ -78,8 +78,9 @@ styling, directed exploration, and local saved views. The React + D3 front end
 is prebuilt and packaged: ``VizFigure.save()`` writes self-contained HTML and
 figures display in Jupyter with no JavaScript toolchain or network requirement.
 ``as_svg()`` / ``save_svg()`` generate dependency-free static SVG using
-circle/grid layouts or supplied coordinates, rather than capturing iframe
-state. PNG export is available through the browser controls. See
+circle, grid, or tree layouts or supplied coordinates; reasoning figures
+can suggest a tree layout. Static SVG does not capture iframe state. PNG
+export is available through the browser controls. See
 ``GraphDB.visualize``, ``gestaltdb.viz.ir`` (deterministic payload builders), or
 ``python -m gestaltdb.agent_docs get visualization --examples``.
 

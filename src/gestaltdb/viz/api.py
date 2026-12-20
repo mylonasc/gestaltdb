@@ -1,8 +1,7 @@
-"""Public Python API for packaged graph visualization (VIZ-06).
+"""Public Python API for graph visualization and offline export.
 
-Thin conveniences over the IR (VIZ-01) and HTML (VIZ-03) layers. Standard
-library only; everything heavy stays behind function calls so
-``import gestaltdb`` never pays for visualization.
+Figure builders turn graph and reasoning results into payloads for interactive
+HTML or static SVG. No Node.js toolchain is needed at runtime.
 """
 
 from __future__ import annotations

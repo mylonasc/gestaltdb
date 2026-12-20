@@ -150,6 +150,9 @@ for examples, collision policies, XML protections and memory/atomicity limits.
 
 ## Basic Example
 
+Install `gestaltdb[leveldb]` for this example. The base install includes Pickle
+but does not include an embedded backend.
+
 ```python
 from tempfile import TemporaryDirectory
 

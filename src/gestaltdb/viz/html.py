@@ -1,4 +1,4 @@
-"""Self-contained offline HTML artifacts (VIZ-03).
+"""Self-contained offline HTML artifacts for graph visualization.
 
 Builds shareable ``.html`` files that inline the committed JS/CSS bundle
 plus the visualization payload. Standard library only: no new runtime
