@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.18.1 — Temporal-epistemic KG horizons, composed reasoning, and facets
+
+- Added named ordered version horizons and `knowledge_time` (#613): version
+  envelopes (format v6, backward-compatible with v5) carry optional typed
+  `horizons={axis: value}` stamps indexed for range-constrained reads via
+  `HorizonPolicy` / `HorizonBound` and `knowledge_horizon` across
+  `GraphReadView`, temporal/epistemic reads, `ClaimSelection`,
+  `PinnedClaimSource`, and stored rules (`run`, `maintain`, `explain`), with
+  fail-closed intersection on horizon widening or ordering conflicts.
+- Added composed pinned reasoning (#614): `ComposedReasoningContext` wires
+  snapshot-local equality canonicalization (`CanonicalMapping`), positive and
+  signed temporal interval closure, and bounded modal-epistemic evaluation over
+  one shared `GraphReadView` without mutating stored claims, keeping observed
+  evidence, equality justifications, and derived proof traces distinct.
+- Added pinned temporal attributed-record projection, extended stored Horn
+  rules, and bounded numeric/interval facets (#615):
+  `PinnedTemporalTypedSource` and `project_temporal_range` project temporal
+  nodes, edges, and entity/literal claims with version provenance; stored
+  rules support explicit negative premises, scalar literal comparisons
+  (`RuleComparison` / `where=`), and declared cross-world premises with
+  `target_world` and truth maintenance; and typed/signed reasoning adds
+  filter-only `IntervalDurationFilter`, `IntervalGapFilter`,
+  `NumericDeltaFilter`, and read-only `NumericRangeFacet` / `validate_facets`
+  gated by the reasoning profile matrix.
+
 ## 0.18.0 — GraphML batch handoff and ontology identity
 
 - Added the single-GPU GraphML batch handoff: finite, cancellable

@@ -17,12 +17,13 @@ Documentation: https://mylonasc.github.io/gestaltdb/
 graph, runs a parameterized Cypher query, and builds a reusable sampler snapshot.
 Backend choice is explicit; no database server is required.
 
-**Current release:** `0.18.0`. See the [changelog](CHANGELOG.md) and
+**Current release:** `0.18.1`. See the [changelog](CHANGELOG.md) and
 [compatibility/testing guide](docs/reasoning-testing.rst). This release adds
-single-GPU GraphML batch handoff utilities, ontology identity and richer Horn
-expressiveness, explicit signed denial evaluation, and read-only graph
-introspection. Ordinary extraction remains the default; native history
-extraction is an explicit opt-in.
+named ordered version horizons (`knowledge_time`), composed equality + temporal
++ modal pinned reasoning, temporal attributed-record projection, extended
+stored Horn rules, and bounded numeric/interval facet filters and validation.
+Ordinary extraction remains the default; native history extraction is an
+explicit opt-in.
 
 ## Components and Applications
 
