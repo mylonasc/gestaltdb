@@ -27,6 +27,10 @@ from .engine import DatalogEngine
 from .demand import BoundGoal, DemandAnswer, SpecializationCache, answer, specialize
 from .equality import CanonicalMapping, DifferentFrom, EqualityScope, FunctionalProperty, InequalityConflict, SameAs, canonicalize
 from .executors import ExecutorDecision, ExecutorRequest, select_executor
+from .facets import (
+    FacetFilter, FacetValidationReport, FacetViolation, IntervalDurationFilter,
+    IntervalGapFilter, NumericDeltaFilter, NumericRangeFacet, validate_facets,
+)
 from .model import (
     Atom, EvaluationResult, Fact, Program, ReasoningCancelledError, ReasoningError, ReasoningLimitError,
     ReasoningLimits, Rule, Variable,
@@ -62,6 +66,8 @@ __all__ = [
     "ReasoningLimitError", "ReasoningCancelledError", "ReasoningLimits", "Rule", "Variable", "Explanation",
     "FactWitness", "ProofTrace", "Evidence", "Evaluator", "FactSource", "InputContext",
     "ExecutorDecision", "ExecutorRequest", "select_executor", "Literal",
+    "FacetFilter", "FacetValidationReport", "FacetViolation", "IntervalDurationFilter",
+    "IntervalGapFilter", "NumericDeltaFilter", "NumericRangeFacet", "validate_facets",
     "CanonicalMapping", "DifferentFrom", "EqualityScope", "FunctionalProperty",
     "InequalityConflict", "SameAs", "canonicalize",
     "Comparison", "GenericEngine", "GenericProgram", "GenericResult", "GenericRule", "MultiHeadRule", "TypedAtom", "TypedFact",

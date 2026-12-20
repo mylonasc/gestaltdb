@@ -94,6 +94,12 @@ scan support is not authenticated claim admission.
   through an explicit document map. Unsupported logic fails strictly; permissive
   reports are marked incomplete and require explicit opt-in to compile. No URL
   loading, JSON-LD contexts, XML DTD/entities or automatic `owl:imports` fetches.
+- `gestaltdb.reasoning.adapters.temporal_typed`: `PinnedTemporalTypedSource` and
+  `project_temporal_range` project attributed temporal `NodeVersion`,
+  `EdgeVersion`, and optional `ClaimVersion` records (`TypedGraphMapping` +
+  `ClaimProjectionMapping`) from a pinned `GraphReadView` into deterministic
+  `TypedFact` / `TemporalFact` inputs carrying exact source `version_id`
+  provenance for `GenericEngine` and `temporal_closure`.
 - `gestaltdb.reasoning.adapters.graph`: borrow an open verifiable
   `graph.current_read_view(require_verifiable=True)` with `PinnedGraphSource` and
   explicit `GraphMapping` allowlists for labels, edge types and entity-valued node

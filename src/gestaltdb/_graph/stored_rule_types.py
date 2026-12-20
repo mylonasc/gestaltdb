@@ -2,25 +2,29 @@
 
 from typing import Literal, TypeAlias, TypedDict, TypeVar
 
+from ..epistemic import ClaimObjectKind, ClaimPolarity
 from ..rules import RuleAbsence
 from ..temporal import TemporalInterval
 from ..versioning import ClaimVersion
 
 
-ConclusionKey: TypeAlias = tuple[str, str, str, str]
+RuleScalar: TypeAlias = str | int | float | bool
+ConclusionKey: TypeAlias = tuple[str, str, RuleScalar, str]
 SupportReference: TypeAlias = tuple[Literal["version"], str] | tuple[Literal["derived"], ConclusionKey]
 ReferenceT = TypeVar("ReferenceT")
 Justification: TypeAlias = tuple[str, tuple[ReferenceT, ...], tuple[RuleAbsence, ...]]
-JoinRow: TypeAlias = tuple[dict[str, str], tuple[ReferenceT, ...], TemporalInterval | None, str | None, bool]
+JoinRow: TypeAlias = tuple[dict[str, RuleScalar], tuple[ReferenceT, ...], TemporalInterval | None, str | None, bool]
 AbsenceOrder: TypeAlias = tuple[tuple[int, str, str, str, tuple[str, ...]], ...]
 
 
 class RuleFact(TypedDict):
     subject: str
     predicate: str
-    object: str
+    object: RuleScalar
     world: str
     valid: TemporalInterval
+    polarity: ClaimPolarity
+    object_kind: ClaimObjectKind
 
 
 class RunFact(RuleFact):

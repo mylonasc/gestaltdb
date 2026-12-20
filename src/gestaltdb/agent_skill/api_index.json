@@ -3,7 +3,7 @@
     "src/gestaltdb/epistemic_engine.py": "9ce7e8632d2dd6669ed72bfd0b06940f1695cf80182aaac6d9f84c53a6f6942d",
     "src/gestaltdb/graphdb.py": "0e264ab53e1003e240bff3674cabcdfea38e39d0d8eafb4eb40cdbe219cee86d",
     "src/gestaltdb/introspection.py": "ccf27b150f5d5fdf1e0f35d0b4bad5df184842399509e10070e8bd1a86a47f24",
-    "src/gestaltdb/rules_engine.py": "7c30568cc48109f4ba39afe6b9561a338d198a923642d93066452e8137efbd15",
+    "src/gestaltdb/rules_engine.py": "c461f3e2a315c2713db91740dca4f1849444a19b4a4b6dfb2bcbc35db8d62921",
     "src/gestaltdb/temporal_engine.py": "87654dc2ab3e403ee61652d7e89a229a0fba0c76b4e909f0485948bf175bf566"
   },
   "methods": [
@@ -1299,7 +1299,7 @@
       "line": 60,
       "name": "rules.create_rule",
       "returns": "",
-      "signature": "rules.create_rule(rule_id: str, when: Iterable[object], then: object, not_when: Iterable[object]=(), closed_world: Iterable[object]=(), version_id: str | None=None)",
+      "signature": "rules.create_rule(rule_id: str, when: Iterable[object], then: object, not_when: Iterable[object]=(), closed_world: Iterable[object]=(), where: Iterable[object]=(), target_world: str | None=None, version_id: str | None=None)",
       "summary": "Validate and append one immutable version of a Horn rule.",
       "topic": "epistemic"
     },
@@ -1318,7 +1318,7 @@
           "example": 3
         }
       ],
-      "line": 142,
+      "line": 144,
       "name": "rules.explain",
       "returns": "",
       "signature": "rules.explain(claim_id: str, valid_time: PointInput, system_time: PointInput | None=None, max_depth: int=100, max_nodes: int=10000, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1327,7 +1327,7 @@
     },
     {
       "examples": [],
-      "line": 74,
+      "line": 76,
       "name": "rules.get_rule",
       "returns": "",
       "signature": "rules.get_rule(rule_id: str, system_time: PointInput | None=None)",
@@ -1336,7 +1336,7 @@
     },
     {
       "examples": [],
-      "line": 69,
+      "line": 71,
       "name": "rules.iter_rule_versions",
       "returns": "",
       "signature": "rules.iter_rule_versions(rule_id: str | None=None, system_time: PointInput | None=None)",
@@ -1345,7 +1345,7 @@
     },
     {
       "examples": [],
-      "line": 123,
+      "line": 125,
       "name": "rules.last_maintenance_instant",
       "returns": "",
       "signature": "rules.last_maintenance_instant()",
@@ -1363,7 +1363,7 @@
     },
     {
       "examples": [],
-      "line": 128,
+      "line": 130,
       "name": "rules.maintain",
       "returns": "",
       "signature": "rules.maintain(as_of: PointInput | None=None, system_time: PointInput | None=None, world: str | None=None, max_iterations: int=100, max_derivations: int=10000, max_justifications: int=100000, index_mode: str | IndexMaintenanceMode='maintain', horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1372,7 +1372,7 @@
     },
     {
       "examples": [],
-      "line": 79,
+      "line": 81,
       "name": "rules.program",
       "returns": "",
       "signature": "rules.program(system_time: PointInput | None)",
@@ -1395,7 +1395,7 @@
           "example": 1
         }
       ],
-      "line": 86,
+      "line": 88,
       "name": "rules.run",
       "returns": "",
       "signature": "rules.run(as_of: PointInput, system_time: PointInput | None=None, world: str | None=None, max_iterations: int=100, max_derivations: int=10000, max_justifications: int=100000, index_mode: str | IndexMaintenanceMode='maintain', horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",

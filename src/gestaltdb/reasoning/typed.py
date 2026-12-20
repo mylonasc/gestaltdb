@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import itertools
 from typing import Callable, Iterable, Iterator, cast
 
+from .facets import FacetFilter, ground_filter
 from .model import (
     ReasoningError,
     ReasoningLimitError,
@@ -137,7 +138,7 @@ class GenericRule:
 
     rule_id: str
     body: tuple[TypedAtom, ...]
-    filters: tuple[Comparison, ...]
+    filters: tuple[Comparison | FacetFilter, ...]
     head: TypedAtom
     negated: tuple[TypedAtom, ...] = ()
 
@@ -152,8 +153,8 @@ class GenericRule:
         negated = tuple(self.negated)
         if not body or not all(isinstance(atom, TypedAtom) for atom in body):
             raise ReasoningError("rule body must contain at least one TypedAtom")
-        if not all(isinstance(item, Comparison) for item in filters):
-            raise ReasoningError("rule filters must contain only Comparison values")
+        if not all(isinstance(item, (Comparison, FacetFilter)) for item in filters):
+            raise ReasoningError("rule filters must contain only Comparison or FacetFilter values")
         if not all(isinstance(atom, TypedAtom) for atom in negated):
             raise ReasoningError("rule negations must contain only TypedAtom values")
         if not isinstance(self.head, TypedAtom):
@@ -220,7 +221,7 @@ class MultiHeadRule:
 
     rule_id: str
     body: tuple[TypedAtom, ...]
-    filters: tuple[Comparison, ...]
+    filters: tuple[Comparison | FacetFilter, ...]
     heads: tuple[TypedAtom, ...]
 
     def __post_init__(self) -> None:
@@ -455,7 +456,7 @@ class GenericProgram:
             [rule.rule_id,
              [[atom.predicate if isinstance(atom.predicate, str) else ["variable", atom.predicate.name],
                [_encoded_term(term) for term in atom.args]] for atom in rule.body],
-             [[item.op, _encoded_term(item.left), _encoded_term(item.right)] for item in rule.filters],
+             [[item.op, _encoded_term(item.left), _encoded_term(item.right)] if isinstance(item, Comparison) else item.digest_payload() for item in rule.filters],
              [[atom.predicate, [_encoded_term(term) for term in atom.args]] for atom in rule.negated],
              [rule.head.predicate, [_encoded_term(term) for term in rule.head.args]]]
             for rule in self.rules], [
@@ -757,12 +758,7 @@ class GenericEngine:
                         raise ReasoningLimitError(f"evaluation exceeded max_facts={limits.max_facts}")
                     added.add(conclusion)
                     if track and collector is not None:
-                        held = tuple(Comparison(item.op,
-                                                bindings.get(item.left, item.left)
-                                                if isinstance(item.left, Variable) else item.left,
-                                                bindings.get(item.right, item.right)
-                                                if isinstance(item.right, Variable) else item.right)
-                                     for item in rule.filters)
+                        held = tuple(ground_filter(item, bindings) for item in rule.filters)
                         collector.derived(conclusion, rule, premises, held, (), ())
             iterations += 1
             ordered = sorted(added, key=_sort_key)
@@ -896,13 +892,7 @@ class GenericEngine:
                             raise ReasoningLimitError(f"evaluation exceeded max_facts={limits.max_facts}")
                         added.add(conclusion)
                         if track and collector is not None:
-                            held = tuple(Comparison(
-                                item.op,
-                                bindings.get(item.left, item.left)
-                                if isinstance(item.left, Variable) else item.left,
-                                bindings.get(item.right, item.right)
-                                if isinstance(item.right, Variable) else item.right)
-                                for item in rule.filters)
+                            held = tuple(ground_filter(item, bindings) for item in rule.filters)
                             checks = tuple(AbsenceCheck(position, predicate, args, scope)
                                            for position, predicate, args in probed)
                             collector.derived(conclusion, rule, premises, held, checks, ())

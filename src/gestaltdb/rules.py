@@ -5,9 +5,11 @@ from __future__ import annotations
 import builtins
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from typing import Iterable, Mapping, cast
 
+from .epistemic import ClaimObjectKind, ClaimPolarity
 from .temporal import TemporalInstant
 from .versioning import TemporalVersionError, normalize_version_id
 
@@ -38,27 +40,206 @@ def _term(value: object, *, predicate: bool = False) -> str:
     return value
 
 
+_VALID_COMPARISON_OPS = ("==", "!=", "<", "<=", ">", ">=")
+
+
+def _literal_scalar(value: object, name: str) -> str | int | float | bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise RuleError(f"{name} float literal must be finite")
+        return value
+    if isinstance(value, str):
+        value.encode("utf-8")
+        return value
+    raise RuleError(f"{name} must be a str, int, finite float, or bool scalar")
+
+
 @dataclass(frozen=True)
 class RuleAtom:
-    """One ``(subject, predicate, object)`` atom in a positive Horn rule."""
+    """One ``(subject, predicate, object)`` atom in a stored Horn rule.
+
+    Optional ``polarity`` admits explicit signed-denial premises
+    (``ClaimPolarity.NEGATIVE``); optional ``world`` declares an explicit
+    cross-world premise; optional ``object_kind="literal"`` matches literal
+    claims for scalar comparisons.
+    """
 
     subject: str
     predicate: str
-    object: str
+    object: str | int | float | bool
+    polarity: ClaimPolarity = ClaimPolarity.POSITIVE
+    world: str | None = None
+    object_kind: ClaimObjectKind = ClaimObjectKind.ENTITY
 
     def __post_init__(self) -> None:
         builtins.object.__setattr__(self, "subject", _term(self.subject))
         builtins.object.__setattr__(self, "predicate", _term(self.predicate, predicate=True))
-        builtins.object.__setattr__(self, "object", _term(self.object))
+        try:
+            polarity = ClaimPolarity(self.polarity)
+        except (TypeError, ValueError) as exc:
+            raise RuleError("rule atom polarity must be 'positive' or 'negative'") from exc
+        builtins.object.__setattr__(self, "polarity", polarity)
+        try:
+            object_kind = ClaimObjectKind(self.object_kind)
+        except (TypeError, ValueError) as exc:
+            raise RuleError("rule atom object_kind must be 'entity' or 'literal'") from exc
+        builtins.object.__setattr__(self, "object_kind", object_kind)
+        if self.world is not None:
+            if not isinstance(self.world, str) or not self.world or self.world.startswith("?"):
+                raise RuleError("rule atom world must be a non-empty constant string or None")
+            self.world.encode("utf-8")
+        if object_kind is ClaimObjectKind.ENTITY:
+            builtins.object.__setattr__(self, "object", _term(self.object))
+        else:
+            if isinstance(self.object, str) and self.object.startswith("?"):
+                builtins.object.__setattr__(self, "object", _term(self.object))
+            else:
+                builtins.object.__setattr__(self, "object", _literal_scalar(self.object, "rule literal object"))
 
     @classmethod
     def from_value(cls, value: builtins.object) -> "RuleAtom":
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, Mapping):
+            allowed = {"subject", "predicate", "object", "polarity", "world", "object_kind"}
+            if set(value) - allowed:
+                raise RuleError("rule atom mapping contains unsupported fields")
+            try:
+                return cls(
+                    subject=cast(str, value["subject"]),
+                    predicate=cast(str, value["predicate"]),
+                    object=cast("str | int | float | bool", value["object"]),
+                    polarity=cast(ClaimPolarity, value.get("polarity", ClaimPolarity.POSITIVE)),
+                    world=cast("str | None", value.get("world")),
+                    object_kind=cast(ClaimObjectKind, value.get("object_kind", ClaimObjectKind.ENTITY)),
+                )
+            except KeyError as exc:
+                raise RuleError("rule atom mapping requires subject, predicate, and object") from exc
         if not isinstance(value, (tuple, list)) or len(value) != 3:
             raise RuleError("rule atoms must be three-item tuples or lists")
         return cls(value[0], value[1], value[2])
 
-    def to_tuple(self) -> tuple[str, str, str]:
+    def to_tuple(self) -> tuple[str, str, str | int | float | bool]:
         return self.subject, self.predicate, self.object
+
+    def to_serialized(self) -> builtins.object:
+        if (
+            self.polarity is ClaimPolarity.POSITIVE
+            and self.world is None
+            and self.object_kind is ClaimObjectKind.ENTITY
+        ):
+            return [self.subject, self.predicate, self.object]
+        payload: dict[str, builtins.object] = {
+            "subject": self.subject,
+            "predicate": self.predicate,
+            "object": self.object,
+        }
+        if self.polarity is not ClaimPolarity.POSITIVE:
+            payload["polarity"] = self.polarity.value
+        if self.world is not None:
+            payload["world"] = self.world
+        if self.object_kind is not ClaimObjectKind.ENTITY:
+            payload["object_kind"] = self.object_kind.value
+        return payload
+
+
+@dataclass(frozen=True)
+class RuleComparison:
+    """Kind-strict comparison filter over bound stored-rule variables and scalars."""
+
+    op: str
+    left: str | int | float | bool
+    right: str | int | float | bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.op, str) or self.op not in _VALID_COMPARISON_OPS:
+            raise RuleError(f"rule comparison op must be one of {_VALID_COMPARISON_OPS}")
+        for name in ("left", "right"):
+            val = getattr(self, name)
+            if isinstance(val, str) and val.startswith("?"):
+                builtins.object.__setattr__(self, name, _term(val))
+            else:
+                builtins.object.__setattr__(self, name, _literal_scalar(val, f"comparison {name}"))
+
+    @property
+    def variables(self) -> frozenset[str]:
+        return frozenset(
+            val for val in (self.left, self.right)
+            if isinstance(val, str) and val.startswith("?")
+        )
+
+    @classmethod
+    def from_value(cls, value: builtins.object) -> "RuleComparison":
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, Mapping):
+            if set(value) != {"op", "left", "right"}:
+                raise RuleError("rule comparison mapping requires op, left, and right")
+            return cls(
+                cast(str, value["op"]),
+                cast("str | int | float | bool", value["left"]),
+                cast("str | int | float | bool", value["right"]),
+            )
+        if isinstance(value, (tuple, list)) and len(value) == 3:
+            return cls(value[0], value[1], value[2])
+        raise RuleError("rule comparisons must be RuleComparison, (op, left, right), or mapping")
+
+    def to_dict(self) -> dict[str, builtins.object]:
+        return {"op": self.op, "left": self.left, "right": self.right}
+
+    def holds(self, bindings: Mapping[str, builtins.object]) -> bool:
+        """Evaluate under complete bindings; cross-kind or NaN fails the match."""
+        left = (
+            bindings[self.left]
+            if isinstance(self.left, str) and self.left.startswith("?")
+            else self.left
+        )
+        right = (
+            bindings[self.right]
+            if isinstance(self.right, str) and self.right.startswith("?")
+            else self.right
+        )
+        if type(left) is bool or type(right) is bool:
+            if type(left) is not bool or type(right) is not bool:
+                return False
+            if self.op == "==":
+                return left == right
+            if self.op == "!=":
+                return left != right
+            return False
+        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+            if (isinstance(left, float) and math.isnan(left)) or (
+                isinstance(right, float) and math.isnan(right)
+            ):
+                return False
+            if self.op == "==":
+                return left == right
+            if self.op == "!=":
+                return left != right
+            if self.op == "<":
+                return left < right
+            if self.op == "<=":
+                return left <= right
+            if self.op == ">":
+                return left > right
+            return left >= right
+        if isinstance(left, str) and isinstance(right, str):
+            if self.op == "==":
+                return left == right
+            if self.op == "!=":
+                return left != right
+            if self.op == "<":
+                return left < right
+            if self.op == "<=":
+                return left <= right
+            if self.op == ">":
+                return left > right
+            return left >= right
+        return False
 
 
 @dataclass(frozen=True)
@@ -79,6 +260,8 @@ class RuleVersion:
     catalog_ordinal: int
     not_when: tuple[RuleAtom, ...] = ()
     closed: tuple[str, ...] = ()
+    where: tuple[RuleComparison, ...] = ()
+    target_world: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.rule_id, str) or not self.rule_id:
@@ -92,14 +275,36 @@ class RuleVersion:
         if not body:
             raise RuleError("rule body must contain at least one atom")
         head = self.then if isinstance(self.then, RuleAtom) else RuleAtom.from_value(self.then)
+        if head.polarity is not ClaimPolarity.POSITIVE:
+            raise RuleError("rule head must have positive polarity")
         if isinstance(self.not_when, (str, bytes)):
             raise RuleError("negated rule body must be an iterable of atoms")
         if isinstance(self.closed, (str, bytes)):
             raise RuleError("closed-world scope must be an iterable of predicates")
+        if isinstance(self.where, (str, bytes)):
+            raise RuleError("rule comparisons must be an iterable")
         negated = tuple(
             atom if isinstance(atom, RuleAtom) else RuleAtom.from_value(atom)
             for atom in self.not_when
         )
+        for atom in negated:
+            if atom.polarity is not ClaimPolarity.POSITIVE:
+                raise RuleError("not_when absence atoms must have positive polarity")
+        comparisons = tuple(
+            item if isinstance(item, RuleComparison) else RuleComparison.from_value(item)
+            for item in self.where
+        )
+        if self.target_world is not None:
+            if not isinstance(self.target_world, str) or not self.target_world or self.target_world.startswith("?"):
+                raise RuleError("target_world must be a non-empty constant string or None")
+            self.target_world.encode("utf-8")
+        if self.target_world is not None and head.world is not None and self.target_world != head.world:
+            raise RuleError("target_world conflicts with head atom world")
+        effective_target_world = self.target_world or head.world
+        if all(atom.world is not None for atom in body) and effective_target_world is None:
+            raise RuleError(
+                "rules whose body atoms all specify explicit worlds require target_world or a head world"
+            )
         closed = tuple(self.closed)
         for predicate in closed:
             if not isinstance(predicate, str) or not predicate:
@@ -110,13 +315,13 @@ class RuleVersion:
             term
             for atom in body
             for term in (atom.subject, atom.object)
-            if term.startswith("?")
+            if isinstance(term, str) and term.startswith("?")
         }
         negated_variables = {
             term
             for atom in negated
             for term in (atom.subject, atom.object)
-            if term.startswith("?")
+            if isinstance(term, str) and term.startswith("?")
         }
         unsafe_negation = sorted(negated_variables - body_variables)
         if unsafe_negation:
@@ -124,8 +329,16 @@ class RuleVersion:
                 "unsafe negated variables are not bound by the positive body: "
                 + ", ".join(unsafe_negation)
             )
+        comparison_variables = set().union(*(item.variables for item in comparisons))
+        unsafe_comparisons = sorted(comparison_variables - body_variables)
+        if unsafe_comparisons:
+            raise RuleError(
+                "unsafe comparison variables are not bound by the rule body: "
+                + ", ".join(unsafe_comparisons)
+            )
         head_variables = {
-            term for term in (head.subject, head.object) if term.startswith("?")
+            term for term in (head.subject, head.object)
+            if isinstance(term, str) and term.startswith("?")
         }
         unsafe = sorted(head_variables - body_variables)
         if unsafe:
@@ -144,21 +357,26 @@ class RuleVersion:
         object.__setattr__(self, "then", head)
         object.__setattr__(self, "not_when", negated)
         object.__setattr__(self, "closed", tuple(sorted(set(closed))))
+        object.__setattr__(self, "where", comparisons)
 
     def to_dict(self) -> dict[str, object]:
-        value = {
+        value: dict[str, object] = {
             "rule_id": self.rule_id,
             "version_id": self.version_id,
-            "when": [list(atom.to_tuple()) for atom in self.when],
-            "then": list(self.then.to_tuple()),
+            "when": [atom.to_serialized() for atom in self.when],
+            "then": self.then.to_serialized(),
             "system_time_us": self.system_time.epoch_microseconds,
             "catalog_ordinal": self.catalog_ordinal,
         }
         # Omit empty fields so pre-negation catalogs keep their exact shape.
         if self.not_when:
-            value["not_when"] = [list(atom.to_tuple()) for atom in self.not_when]
+            value["not_when"] = [atom.to_serialized() for atom in self.not_when]
         if self.closed:
             value["closed"] = list(self.closed)
+        if self.where:
+            value["where"] = [item.to_dict() for item in self.where]
+        if self.target_world is not None:
+            value["target_world"] = self.target_world
         return value
 
     @classmethod
@@ -169,9 +387,11 @@ class RuleVersion:
             when = value["when"]
             not_when = value.get("not_when", ())
             closed = value.get("closed", ())
+            where = value.get("where", ())
+            target_world = value.get("target_world")
             if not isinstance(when, list) or not isinstance(not_when, (list, tuple)):
                 raise TypeError
-            if not isinstance(closed, (list, tuple)):
+            if not isinstance(closed, (list, tuple)) or not isinstance(where, (list, tuple)):
                 raise TypeError
             return cls(
                 rule_id=cast(str, value["rule_id"]),
@@ -182,6 +402,8 @@ class RuleVersion:
                 catalog_ordinal=cast(int, value["catalog_ordinal"]),
                 not_when=tuple(RuleAtom.from_value(atom) for atom in not_when),
                 closed=cast(tuple[str, ...], tuple(closed)),
+                where=tuple(RuleComparison.from_value(item) for item in where),
+                target_world=cast("str | None", target_world),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise RuleError("invalid rule version payload") from exc
@@ -368,6 +590,7 @@ def normalize_rule_definition(
     rule_id: object, when: Iterable[object], then: object, *,
     version_id: str, system_time: TemporalInstant, catalog_ordinal: int,
     not_when: Iterable[object] = (), closed: Iterable[object] = (),
+    where: Iterable[object] = (), target_world: str | None = None,
 ) -> RuleVersion:
     """Validate a public rule definition and return its immutable version."""
     if isinstance(when, (str, bytes)):
@@ -376,6 +599,8 @@ def normalize_rule_definition(
         raise RuleError("negated rule body must be an iterable of atoms")
     if isinstance(closed, (str, bytes)):
         raise RuleError("closed-world scope must be an iterable of predicates")
+    if isinstance(where, (str, bytes)):
+        raise RuleError("rule comparisons must be an iterable")
     try:
         atoms = tuple(RuleAtom.from_value(atom) for atom in when)
     except TypeError as exc:
@@ -388,6 +613,10 @@ def normalize_rule_definition(
         closed_values = tuple(closed)
     except TypeError as exc:
         raise RuleError("closed-world scope must be an iterable of predicates") from exc
+    try:
+        comparisons = tuple(RuleComparison.from_value(item) for item in where)
+    except TypeError as exc:
+        raise RuleError("rule comparisons must be an iterable") from exc
     return RuleVersion(
         rule_id=cast(str, rule_id),
         version_id=version_id,
@@ -397,6 +626,8 @@ def normalize_rule_definition(
         catalog_ordinal=catalog_ordinal,
         not_when=negated,
         closed=cast(tuple[str, ...], closed_values),
+        where=comparisons,
+        target_world=target_world,
     )
 
 
@@ -507,6 +738,7 @@ __all__ = [
     "ExplanationNode",
     "RuleAbsence",
     "RuleAtom",
+    "RuleComparison",
     "RuleError",
     "RuleEvaluationLimitError",
     "RuleJustification",
