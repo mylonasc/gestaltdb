@@ -102,6 +102,16 @@ scan support is not authenticated claim admission.
   `sample_neighbors(node, predicate=..., direction="out", fanout=..., seed=...)`.
   Expansion precedes fanout; parallel edges/proofs do not multiply weights. This
   is not a Cypher rewrite or an array-sampler mutation.
+- `gestaltdb.reasoning.adapters.composed.ComposedReasoningContext`: compose a
+  pinned `EqualityScope` (via `from_identity_history` or `from_equality_scope`
+  with explicit links / `sameAs` claims), positive/signed `temporal_closure`
+  (`evaluate_temporal_closure`, `evaluate_signed_closure`), and `modal-epistemic`
+  evaluation (`evaluate_modal`) over one shared `GraphReadView` and provenance
+  digest without mutating stored claims. Proof traces (`explain_segment`) keep
+  observed `ClaimSupport`s, `EqualityStep` alias justifications, and derived
+  `SignedExplanation` nodes strictly separated. `PinnedClaimSource`,
+  `temporal_closure.evaluate_range`, `evaluate_signed_range`, and
+  `evaluate_modal` also accept an optional `canonical_mapping` directly.
 - `gestaltdb.reasoning.adapters.publication.reconcile_point`: explicitly
   recompute latest positive base evidence under the temporal writer lock and
   reconcile a managed namespace in a **separate target world**. Validity is just

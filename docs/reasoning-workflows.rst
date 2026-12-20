@@ -40,6 +40,9 @@ Choose the workflow
    * - Compute all validity intervals from authenticated history
      - Finite-range source extraction and complete range recomputation
      - :doc:`reasoning-range-admission`
+   * - Compose ``EqualityScope``, signed ``temporal_closure``, and ``modal-epistemic`` over one view
+     - ``ComposedReasoningContext`` (from ``IdentityHistory`` or ``EqualityScope`` / ``sameAs`` claims) with shared provenance digest and separated proof layers
+     - :mod:`gestaltdb.reasoning.adapters.composed`
    * - Read inferred results without writing claims
      - Explicit logical query view or independently hydrated inferred sampler artifact
      - :doc:`reasoning-queries`, :doc:`reasoning-authenticated-inferred`

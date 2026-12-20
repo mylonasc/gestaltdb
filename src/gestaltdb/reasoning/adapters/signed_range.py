@@ -7,14 +7,26 @@ from typing import Callable
 from ...epistemic import ClaimObjectKind
 from ...readview import GraphReadView, ProvenanceMismatchError
 from ...temporal import TemporalInstant
+from ..equality import CanonicalMapping
 from ..generation import TemporalRangeSourceIdentity
 from ..intervals import Interval, IntervalSet
 from ..model import ReasoningError, ReasoningLimitError, ReasoningLimits, check_cancelled
 from ..signed import SignedProgram, SignedResult, evaluate_signed
 from ..typed import TypedFact
+from ..validation import Denial
 from .claims import ClaimMapping, ClaimSelection, ClaimSourceLimits, PinnedClaimSource, _digest
 from .range_generation import RangeSourceLimits, _history_segments, _source
 from .signed import ClaimSupport, _supports_at, _explain
+
+
+def _canonicalize_signed_fact(fact: TypedFact | Denial, mapping: CanonicalMapping) -> TypedFact | Denial:
+    values = tuple(
+        mapping.representative(value) if isinstance(value, str) else value
+        for value in fact.values
+    )
+    if isinstance(fact, Denial):
+        return Denial(fact.predicate, values)
+    return TypedFact(fact.predicate, values)
 
 
 @dataclass(frozen=True)
@@ -22,10 +34,25 @@ class SignedSegment:
     valid: Interval
     supports: tuple[ClaimSupport, ...]
     result: SignedResult
+    canonical_mapping: CanonicalMapping | None = None
 
     def explain(self, fact: TypedFact, *, max_nodes: int = 1000):
-        """One exact input version per recorded leaf, as in evaluate_point."""
-        return _explain(self.result, self.supports, fact, max_nodes)
+        """One exact input version per recorded leaf, as in evaluate_point.
+
+        When ``canonical_mapping`` is present, observed supports remain
+        unmutated on ``self.supports`` while leaves match through canonical
+        representatives so callers can separate observation from equality.
+        """
+        if self.canonical_mapping is None:
+            return _explain(self.result, self.supports, fact, max_nodes)
+        trace = self.result.explain(fact, max_nodes=max_nodes)
+        leaves = {node.fact for node in trace.nodes if node.rule_id is None}
+        chosen = {}
+        for support in self.supports:
+            canonical = _canonicalize_signed_fact(support.fact, self.canonical_mapping)
+            if canonical in leaves:
+                chosen.setdefault(canonical, support)
+        return trace, tuple(chosen.values())
 
 
 @dataclass(frozen=True)
@@ -35,13 +62,19 @@ class SignedRange:
     selection: ClaimSelection
     program_digest: str
     segments: tuple[SignedSegment, ...]
+    canonical_mapping: CanonicalMapping | None = None
 
     @property
     def identity(self) -> str:
         src = self.source
-        return _digest(['signed-typed-range-v1', src.database_id, src.commit_horizon,
+        if self.canonical_mapping is None:
+            return _digest(['signed-typed-range-v1', src.database_id, src.commit_horizon,
+                            src.provenance_token, src.valid_start_us, src.valid_end_us,
+                            self.world, self.selection.policy_id, self.program_digest])
+        return _digest(['signed-typed-range-v2', src.database_id, src.commit_horizon,
                         src.provenance_token, src.valid_start_us, src.valid_end_us,
-                        self.world, self.selection.policy_id, self.program_digest])
+                        self.world, self.selection.policy_id, self.program_digest,
+                        self.canonical_mapping.digest])
 
     def intervals(self, fact: TypedFact) -> IntervalSet:
         """Coalesce truth only; the individual evidence segments remain available."""
@@ -52,6 +85,7 @@ class SignedRange:
 def evaluate_signed_range(view: GraphReadView, program: SignedProgram, *, end_us: int,
                           world: str, selection: ClaimSelection, limits: ReasoningLimits,
                           source_limits: RangeSourceLimits = RangeSourceLimits(),
+                          canonical_mapping: CanonicalMapping | None = None,
                           cancel: Callable[[], bool] | None = None) -> SignedRange:
     """Evaluate [view.valid_time, end_us) under the view's one commit horizon.
 
@@ -64,6 +98,8 @@ def evaluate_signed_range(view: GraphReadView, program: SignedProgram, *, end_us
         raise ReasoningError('expected RangeSourceLimits')
     if not isinstance(selection, ClaimSelection) or selection.include_derived:
         raise ReasoningError('signed ranges require a base-claim selection')
+    if canonical_mapping is not None and not isinstance(canonical_mapping, CanonicalMapping):
+        raise ReasoningError('canonical_mapping must be a CanonicalMapping or None')
     check_cancelled(cancel)
     if type(view) is not GraphReadView:
         raise ReasoningError('expected temporal GraphReadView')
@@ -110,11 +146,17 @@ def evaluate_signed_range(view: GraphReadView, program: SignedProgram, *, end_us
                     raise ProvenanceMismatchError('conflicting signed version')
                 if len(versions) > source_limits.max_evidence:
                     raise ReasoningLimitError('signed range exceeded max_evidence')
-            result = evaluate_signed(program, (s.fact for s in supports), limits=limits, cancel=cancel)
+            eval_inputs = (
+                (_canonicalize_signed_fact(s.fact, canonical_mapping) for s in supports)
+                if canonical_mapping is not None
+                else (s.fact for s in supports)
+            )
+            result = evaluate_signed(program, eval_inputs, limits=limits, cancel=cancel)
             retained += len(result.facts)
             if retained > source_limits.max_supports:
                 raise ReasoningLimitError('signed range exceeded max_supports')
-            segments.append(SignedSegment(span, supports, result))
+            segments.append(SignedSegment(span, supports, result, canonical_mapping=canonical_mapping))
         check()
         pinned.verify_source()
-        return SignedRange(source, world, selection, program.digest, tuple(segments))
+        return SignedRange(source, world, selection, program.digest, tuple(segments),
+                           canonical_mapping=canonical_mapping)

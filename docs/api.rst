@@ -76,6 +76,13 @@ Modal Evaluation
    :members:
    :show-inheritance:
 
+Composed Pinned Reasoning
+-------------------------
+
+.. automodule:: gestaltdb.reasoning.adapters.composed
+   :members:
+   :show-inheritance:
+
 Consistent Read Views
 ---------------------
 

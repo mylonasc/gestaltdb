@@ -5,10 +5,13 @@ from __future__ import annotations
 import builtins
 from dataclasses import dataclass
 from enum import Enum
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
 
 from .epistemic import ClaimObjectKind, ClaimPolarity, ClaimStatus
 from .versioning import TemporalVersionError, canonical_json_bytes
+
+if TYPE_CHECKING:
+    from .reasoning.equality import CanonicalMapping
 
 
 class ModalError(TemporalVersionError):
@@ -274,13 +277,44 @@ def evaluate_modal(
     world: str,
     max_depth: int = 4,
     max_states: int = 1_000,
+    canonical_mapping: "CanonicalMapping | Mapping[str, CanonicalMapping] | None" = None,
 ) -> ModalEntailmentResult:
-    """Evaluate one formula under a pinned read view and explicit finite bounds."""
+    """Evaluate one formula under a pinned read view and explicit finite bounds.
+
+    When ``canonical_mapping`` is provided (either one shared
+    :class:`~gestaltdb.reasoning.equality.CanonicalMapping` or a per-world
+    mapping), entity atoms match across equivalence-class aliases at read time
+    without mutating stored claims, while recording observed evidence and
+    canonicalization justifications separately in ``explanation``.
+    """
+    from .reasoning.equality import CanonicalMapping
+
     formula = ModalExpression.from_value(expression)
     world = _text(world, "world")
     for name, bound in (("max_depth", max_depth), ("max_states", max_states)):
         if isinstance(bound, bool) or not isinstance(bound, int) or bound < 1:
             raise ModalError(f"{name} must be a positive integer")
+    world_mappings: Mapping[str, CanonicalMapping] | None = None
+    shared_mapping: CanonicalMapping | None = None
+    if canonical_mapping is not None:
+        if isinstance(canonical_mapping, CanonicalMapping):
+            shared_mapping = canonical_mapping
+        elif isinstance(canonical_mapping, Mapping) and all(
+            isinstance(k, str) and k and isinstance(v, CanonicalMapping)
+            for k, v in canonical_mapping.items()
+        ):
+            world_mappings = dict(canonical_mapping)
+        else:
+            raise ModalError(
+                "canonical_mapping must be a CanonicalMapping, a world-to-CanonicalMapping mapping, or None"
+            )
+
+    def _mapping_for(target_world: str) -> CanonicalMapping | None:
+        if shared_mapping is not None:
+            return shared_mapping
+        if world_mappings is not None:
+            return world_mappings.get(target_world)
+        return None
 
     cache: dict[tuple[bytes, str, int], _Value] = {}
     state_count = 0
@@ -296,17 +330,59 @@ def evaluate_modal(
 
         operator = current.operator
         if operator is ModalOperator.ATOM:
-            versions = tuple(view.iter_claims_as_of(
-                subject=current.subject, predicate=current.predicate, object=current.object,
-                object_kind=current.object_kind, world=current_world, agent=current.agent,
-            ))
+            active_mapping = _mapping_for(current_world)
+            canon_meta: dict[str, object] | None = None
+            if active_mapping is None:
+                versions = tuple(view.iter_claims_as_of(
+                    subject=current.subject, predicate=current.predicate, object=current.object,
+                    object_kind=current.object_kind, world=current_world, agent=current.agent,
+                ))
+            else:
+                assert current.subject is not None
+                subj_rep = active_mapping.representative(current.subject)
+                subj_aliases = active_mapping.members(subj_rep)
+                justifications = set(active_mapping.justification(subj_rep))
+                if current.object_kind is ClaimObjectKind.ENTITY:
+                    assert isinstance(current.object, str)
+                    obj_rep: object = active_mapping.representative(current.object)
+                    obj_aliases: tuple[object, ...] = active_mapping.members(str(obj_rep))
+                    justifications.update(active_mapping.justification(str(obj_rep)))
+                else:
+                    obj_rep = current.object
+                    obj_aliases = (current.object,)
+                seen_versions: dict[str, object] = {}
+                for s_alias in subj_aliases:
+                    for o_alias in obj_aliases:
+                        for item in view.iter_claims_as_of(
+                            subject=s_alias, predicate=current.predicate, object=o_alias,
+                            object_kind=current.object_kind, world=current_world, agent=current.agent,
+                        ):
+                            seen_versions[item.version_id] = item
+                versions = tuple(seen_versions[vid] for vid in sorted(seen_versions))
+                canon_meta = {
+                    "scopeId": active_mapping.scope.scope_id,
+                    "mappingDigest": active_mapping.digest,
+                    "subjectRepresentative": subj_rep,
+                    "subjectAliases": list(subj_aliases),
+                    "objectRepresentative": obj_rep,
+                    "objectAliases": list(obj_aliases),
+                    "justifications": [[link.left, link.right] for link in sorted(justifications)],
+                }
             positive = [item for item in versions if item.claim.polarity is ClaimPolarity.POSITIVE]
             negative = [item for item in versions if item.claim.polarity is ClaimPolarity.NEGATIVE]
+            atom_explanation: dict[str, object] = {
+                "operator": "ATOM",
+                "world": current_world,
+                "status": "",
+                "evidence": [_evidence(item) for item in versions],
+            }
+            if canon_meta is not None:
+                atom_explanation["canonicalization"] = canon_meta
             result = _Value(
                 bool(positive), bool(negative),
                 _any_confidences([item.claim.confidence for item in positive]),
                 _any_confidences([item.claim.confidence for item in negative]),
-                {"operator": "ATOM", "world": current_world, "status": "", "evidence": [_evidence(item) for item in versions]},
+                atom_explanation,
             )
         elif operator is ModalOperator.NOT:
             child = evaluate(current.operands[0], current_world, depth)
@@ -373,7 +449,7 @@ def evaluate_modal(
         return result
 
     value = evaluate(formula, world, 0)
-    explanation = {
+    explanation: dict[str, object] = {
         "status": _status(value).value,
         "world": world,
         "validTime": view.valid_time.epoch_microseconds,
@@ -383,6 +459,16 @@ def evaluate_modal(
         "maxStates": max_states,
         "evaluation": value.explanation,
     }
+    if shared_mapping is not None:
+        explanation["equality"] = {
+            "scopeId": shared_mapping.scope.scope_id,
+            "mappingDigest": shared_mapping.digest,
+        }
+    elif world_mappings is not None:
+        explanation["equalityByWorld"] = {
+            w: {"scopeId": m.scope.scope_id, "mappingDigest": m.digest}
+            for w, m in sorted(world_mappings.items())
+        }
     return ModalEntailmentResult(_status(value), _confidence(value), explanation)
 
 
