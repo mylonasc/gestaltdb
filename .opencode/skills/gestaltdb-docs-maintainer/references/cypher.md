@@ -54,7 +54,7 @@ GestaltDB includes an embedded Cypher query processor:
 - Only projected variables and aliases survive; referencing a dropped variable downstream is a semantic error.
 - `WITH` may carry its own `WHERE` (which runs after projection and `DISTINCT`), `DISTINCT`, `ORDER BY`, `SKIP`, and `LIMIT`.
 - Later `MATCH` clauses may correlate on retained entity variables, and each `MATCH` starts a new relationship uniqueness scope.
-- `WITH *` carries all currently bound named variables; queries must still start with `MATCH`.
+- `WITH *` carries all currently bound named variables. `WITH` can also follow an opening `UNWIND`, as in `UNWIND [1, 2] AS x WITH x RETURN x`.
 
 ### WHERE Clauses
 - Comparisons: `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, and `=~`
@@ -95,17 +95,18 @@ GestaltDB includes an embedded Cypher query processor:
   ```cypher
   CALL pg.sample_typed_paths(["p1"], [{"edge_type": "knows", "sample_size": 2}]) YIELD path RETURN path
   ```
+- Bounded `kg.entails` is also registered and accepts parameters; see `docs/modal-epistemic.rst` for arguments, required options, and result fields.
 
 ---
 
-## 3. Explicit Unsupported Cypher Features
+## 3. Aggregation and Unsupported Syntax
 
 ### Aggregation and Implicit Grouping
 - Core six: `count(*)`, `count(expr)`, `collect`, `sum`, `avg`, `min`, `max`, plus aggregate `DISTINCT`.
 - Non-aggregate projection expressions are implicit grouping keys; all-aggregate projections have one global group (even for empty input).
 - Null inputs are ignored except by `count(*)`; empty global input yields `0`/`[]`/`0`/`None`/`None`/`None` across the six.
 - `ORDER BY` in aggregate queries must reference projected outputs (planner normalizes to output `Variable` refs).
-- Aggregates are rejected in `WHERE`, pattern property maps, nested positions, and scalar arithmetic; unknown functions are rejected.
+- Aggregate results can be used in scalar expressions such as `count(*) + 1`. Aggregates cannot nest or appear in `WHERE` or pattern property maps; unknown functions are rejected.
 - Execution: staged `Aggregate` operator with first-seen group order and `cypher_value_key` grouping/distinct identity.
 
 Do **not** document or expect the following syntax to work:

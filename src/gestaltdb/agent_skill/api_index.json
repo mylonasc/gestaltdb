@@ -21,6 +21,10 @@
         {
           "doc": "sampling",
           "example": 4
+        },
+        {
+          "doc": "sampling",
+          "example": 5
         }
       ],
       "line": 977,
@@ -220,6 +224,10 @@
         {
           "doc": "sampling",
           "example": 4
+        },
+        {
+          "doc": "sampling",
+          "example": 5
         }
       ],
       "line": 267,
@@ -1565,7 +1573,12 @@
       "topic": "temporal"
     },
     {
-      "examples": [],
+      "examples": [
+        {
+          "doc": "sampling",
+          "example": 5
+        }
+      ],
       "line": 349,
       "name": "temporal.commit_versions",
       "returns": "",
@@ -2007,7 +2020,12 @@
       "topic": "temporal"
     },
     {
-      "examples": [],
+      "examples": [
+        {
+          "doc": "sampling",
+          "example": 5
+        }
+      ],
       "line": 388,
       "name": "temporal.put_edge_version",
       "returns": "",

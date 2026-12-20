@@ -15,13 +15,13 @@ Use `graph.query(cypher, parameters=None)` for Cypher reads and writes. It retur
 - `RETURN`, aliases, `RETURN *`, general projection expressions, `DISTINCT`, alias-aware `ORDER BY`, and literal or parameterized `SKIP`/`LIMIT`.
 - Chained `MATCH` clauses with clause-local `WHERE`.
 - `WITH` with scope replacement: only projected variables and aliases survive, and `WITH` may carry its own `WHERE`, `DISTINCT`, `ORDER BY`, `SKIP`, and `LIMIT`.
-- Core aggregates `count`, `collect`, `sum`, `avg`, `min`, and `max` in `WITH` and `RETURN`, including `count(*)` and aggregate `DISTINCT`. Non-aggregate projections are implicit grouping keys; `ORDER BY` in aggregate queries must reference projected outputs.
+- Core aggregates `count`, `collect`, `sum`, `avg`, `min`, and `max` in `WITH` and `RETURN`, including `count(*)` and aggregate `DISTINCT`. Non-aggregate projections are implicit grouping keys; `ORDER BY` in aggregate queries must reference projected outputs. Scalar expressions such as `count(*) + 1` are supported; nested aggregates are not.
 - `{id: $id}` on node patterns addresses the stable entity ID as a GestaltDB extension.
 - `OPTIONAL MATCH`, `UNWIND`, `UNION [ALL]`, correlated `CALL { ... }`, relationship property maps, variable-length and shortest paths, path bindings, and label expressions.
 - `CREATE`, `SET`, `REMOVE`, `DELETE`/`DETACH DELETE`, `MERGE`, and write-only `FOREACH` loops.
 - Persisted single-property node `UNIQUE` and `IS NOT NULL` constraints through `CREATE CONSTRAINT`, `DROP CONSTRAINT`, and `SHOW CONSTRAINTS`; enforcement applies to Cypher writes.
 - `SHOW INDEX`/`SHOW INDEXES` returns configured node and relationship property indexes as `entityType`/`properties` records.
-- Registered procedures use generalized `CALL name(...) YIELD field [AS alias] RETURN alias`; only `pg.sample_typed_paths` currently executes and it accepts parameters.
+- The registered procedures are `pg.sample_typed_paths` and bounded `kg.entails`; both accept parameters. Use `CALL name(...) YIELD field [AS alias] RETURN alias`. See the [modal reasoning guide](https://mylonasc.github.io/gestaltdb/modal-epistemic.html) for required `kg.entails` arguments, options, and result fields.
 - Configured exact/range node and typed relationship indexes are reused where predicates permit.
 - `date`, `time`, `localtime`, `datetime`, `localdatetime`, and `duration` values persist recursively in node and relationship properties across every serializer and work with configured exact/range indexes.
 - Bitemporal reads use `FOR VALID_TIME AS OF <datetime expression>` and optional `FOR SYSTEM_TIME AS OF <datetime expression>` immediately after a `MATCH` or `OPTIONAL MATCH` pattern. Qualifiers apply query-wide through chained clauses, paths, unions, and subqueries; system time requires valid time, repeated values must agree, and qualified queries cannot write.
@@ -42,7 +42,7 @@ are not copied. Source movement rejects reuse. Ordinary `graph.query` is unchang
 
 ## Unsupported ordinary Cypher
 
-Do not use pattern comprehensions, pattern arguments to `exists()`, GQL quantified path patterns, relationship or multi-property constraints, or procedures beyond the documented sampling call. GQL quantifier errors suggest the supported legacy `*min..max` form.
+Do not use pattern comprehensions, pattern arguments to `exists()`, GQL quantified path patterns, relationship or multi-property constraints, or unregistered procedures. GQL quantifier errors suggest the supported legacy `*min..max` form.
 
 ## Example
 
@@ -75,6 +75,10 @@ with TemporaryDirectory() as tmpdir:
             parameters={"name": "Alice", "min_age": 30},
         )
         assert result.records == [{"friend": "Bob", "age": 36}]
+        rows = graph.query("UNWIND [1, 2] AS x WITH x RETURN x ORDER BY x")
+        assert rows.records == [{"x": 1}, {"x": 2}]
+        total = graph.query("MATCH (n:Person) RETURN count(*) + 1 AS total")
+        assert total.records == [{"total": 4}]
     finally:
         graph.close()
 ```
