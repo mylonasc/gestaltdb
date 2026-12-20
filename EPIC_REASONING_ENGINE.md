@@ -1,8 +1,8 @@
 # Reasoning engine: delivered scope and remaining roadmap
 
-**Reviewed at:** 2026-11-02T20:03:14Z (UTC).
+**Reviewed at:** 2026-12-20T16:22:07Z (UTC).
 
-**Reviewed source:** [`089583bea546a10ef27ff20254af87680cfd7575`](https://github.com/mylonasc/gestaltdb/commit/089583bea546a10ef27ff20254af87680cfd7575).
+**Reviewed source:** [`8f143f9faddd775331d19baa6b491f8b23fc3793`](https://github.com/mylonasc/gestaltdb/commit/8f143f9faddd775331d19baa6b491f8b23fc3793), the published [v0.18.0](https://github.com/mylonasc/gestaltdb/releases/tag/v0.18.0) source.
 
 For version boundaries, see the [changelog](CHANGELOG.md) and [published releases](https://github.com/mylonasc/gestaltdb/releases).
 
@@ -12,6 +12,7 @@ For version boundaries, see the [changelog](CHANGELOG.md) and [published release
 
 - **Delivered:** parent [#156](https://github.com/mylonasc/gestaltdb/issues/156), RE-01–RE-27 and all five phase epics are closed. Delivery includes explicitly bounded implementations, experiments and approved defer decisions; it does **not** mean every aspirational native/OWL acceptance criterion is implemented.
 - **Delivered composability:** [#391](https://github.com/mylonasc/gestaltdb/issues/391) covers typed first-witness explanations, selected temporal negation and aggregates, structural validation, explicit inferred Cypher, and typed graph mappings. See section 2 for the supported fragments.
+- **In v0.18.0:** [#566](https://github.com/mylonasc/gestaltdb/pull/566) adds explicit signed premises and pinned conflict evidence. [#584](https://github.com/mylonasc/gestaltdb/pull/584) adds named identity resolution, historical replay, and bounded ontology chains and restrictions. These capabilities have distinct entry points; they do not imply a single combined executor.
 - **Native extraction is opt-in.** Ordinary extraction remains the default; see section 4 for the decision and its evidence.
 
 ## 2. Supported surfaces and composition boundaries
@@ -22,10 +23,11 @@ The core/compiler remain storage-independent. Database extraction, source authen
 | --- | --- | --- |
 | Binary Datalog | `DatalogEngine`: indexed predicate/subject/object candidates, repeated-variable unification, exact set membership, designated delta pivots and predicate-triggered dispatch | Python execution; finite positive binary entity facts. Not a native vectorized executor. |
 | Prepared binary plans | Positive SCCs, reusable compilation identities, dynamic smallest-bound-bucket ordering, `explain_plan` and optional telemetry | Heuristic, not general cost-based optimization; component-round limits differ from the binary default's global rounds. |
-| Typed Datalog | `GenericEngine`: n-ary facts, strict literal kinds/comparisons, multi-head normalization, explicit predicate-domain expansion, stratified absence and nonrecursive aggregates | Positive and stratified entry points are explicit; no recursive/lattice aggregates, arbitrary structured terms, implicit predicate-variable execution or signed-denial premises. |
+| Typed Datalog | `GenericEngine`: n-ary facts, strict literal kinds/comparisons, multi-head normalization, explicit predicate-domain expansion, stratified absence and nonrecursive aggregates | Positive and stratified entry points are explicit. No recursive/lattice aggregates, arbitrary structured terms or implicit predicate-variable execution. Explicit `Denied` premises use the separate signed API. |
+| Signed rules and conflict evidence | `reasoning.signed` matches explicit `Denied` premises; point/range adapters retain exact supporting claim versions. Pinned conflict validation reports verified supports and can include caller-supplied `AxiomRef` metadata | A denial is not successful absence. The signed evaluator supports positive heads and comparisons, not absence, aggregates or stored-rule dispatch. A caller-supplied `AxiomRef` is not authenticated axiom provenance. |
 | Compact/Arrow/Polars | Snapshot-local dictionaries, immutable compact relation buffers, optional Arrow exchange and explicit binary closure-only Polars prototype | Dictionary/context must match exactly. Imports may copy; no universal zero-copy/RSS guarantee. Polars has no proof/maintenance/publication parity and is not selected automatically. |
-| Ontology compiler/RDF | Named subclass/subproperty/equivalence, domain/range, inverse/symmetry/transitivity, two-link chains, directional class conjunction/union and scoped reflexivity; selected offline RDF normalization | Named subsets, not complete RDFS/OWL RL/DL. `CompiledSchemaCache` memoizes compilation with LRU eviction, not evaluated schema/TBox closure. |
-| Equality and validation | Snapshot-local representatives/aliases, explicit inequality conflicts, selected functional equality links; ground-denial/disjointness/functional conflict reports | Never physically merge entities or explode under contradiction. Denial validation is not a negative premise. Equality changes require explicit scoped rebuild. |
+| Ontology compiler/RDF | Named Horn axioms, ordered property chains of two to eight links, named universal/value/self restrictions and explicit value/self converse axioms; selected offline RDF normalization | No full RDFS/OWL RL/DL, anonymous class logic or existential filler generation. RDF identity declarations and disjoint-property constraints stay separate from compiled entailment. `CompiledSchemaCache` caches compilation, not evaluated TBox closure. |
+| Equality, identity and validation | Snapshot-local representatives and inequality conflicts; named functional/inverse-functional/class-key identity resolution and historical replay; observed filler counts modulo known equality; bounded conflict reports | Identity resolution reports matches by default; opt-in inference emits explicit `SameAs` links, never physical merges. Observed counts are not OWL cardinality entailment. Disjoint-property validation does not emit denials. Equality changes require an explicit scoped rebuild. |
 | Structural validation | Required fields, min/max fact cardinality, literal-kind checks and exclusive/exactly-one groups on explicitly complete classes | Read-only logical-fact evidence, not full SHACL, datatype facets or exact claim-version provenance. Input is buffered; report caps are not memory caps. |
 | Typed proofs | Opt-in generation-bound first witnesses with ordered premises, grounded comparisons, scoped successful absence and aggregate evidence; truncation is explicit | Direct `GenericEngine` proof collection is available. Typed application executor/session dispatch remains closure-only. First witnesses are not all-support maintenance or independent certification. Reevaluate after support/program changes. |
 | Stored claim rules | `graph.rules.create_rule/run/maintain/explain`, `not_when`/`closed_world`, versioned justifications and historical explanations | Entity-claim, point-selected rule service with recomputation-based reconciliation; not automatically the standalone typed DRed API. Partial negative-interval overlap conservatively blocks a derivation. |
@@ -98,7 +100,7 @@ results apply only to their measured workloads and are not wheel certification.
 
 - Bespoke C++/Rust reasoning kernel, automatic Polars/native adoption, general cost-based/parallel joins, B/F/differential maintenance and out-of-core spill. RE-06/RE-26 delivered benchmark-gated decisions instead.
 - Full OWL RL/DL, production EL classification, unrestricted existential witnesses, disjunctive heads, general OWL keys and class restrictions, complement semantics, datatype facets, and recursive/lattice aggregation or unstratified negation. For bounded implementations, see the [ontology guide](docs/ontology.rst) and the reviewed GR-067, GR-068, and GR-070 rows in section 7.
-- Signed-denial rule premises, reusable evaluated TBox closure, general executable cross-context inheritance/temporal-modal closure and probabilistic propagation. Policy objects/approval registries are not implementations of these calculi.
+- Reusable evaluated TBox closure, general executable cross-context inheritance/temporal-modal closure, and probabilistic propagation. The bounded signed evaluator does not implement these calculi, and policy objects or approval registries do not execute them.
 - Globally minimal recursive proofs, arbitrary independent closure certification, hard RSS bounds and pausing/resuming arbitrary native joins.
 
 Select a deferred capability only through a new bounded issue with semantic, termination, composition and validation gates. Some deferrals have closed disposition records rather than open implementation issues; they are not implicitly “in implementation”.
@@ -147,9 +149,11 @@ Paths are repository-relative. The register uses these keys to cite implementati
 | R | `src/gestaltdb/reasoning/engine.py`, `src/gestaltdb/reasoning/typed.py` | `tests/test_reasoning_engine.py`, `tests/test_reasoning_typed.py`, `tests/test_reasoning_negation.py` |
 | B | `src/gestaltdb/reasoning/batches.py`, `src/gestaltdb/reasoning/adapters/arrow.py` | `tests/test_reasoning_batches.py`, `tests/test_reasoning_arrow.py` |
 | P | `src/gestaltdb/reasoning/plans.py`, `src/gestaltdb/reasoning/relational.py` | `tests/test_reasoning_plans.py`, `tests/test_reasoning_relational.py` |
-| O | `src/gestaltdb/ontology/compiler.py`, `src/gestaltdb/ontology/adapters/rdf.py` | `tests/test_ontology_compiler.py`, `tests/test_ontology_chains.py`, `tests/test_ontology_rdf.py`, `tests/test_ontology_conformance.py` |
+| O | `src/gestaltdb/ontology/compiler.py`, `src/gestaltdb/ontology/adapters/rdf.py`, `docs/ontology.rst` | `tests/test_ontology_compiler.py`, `tests/test_ontology_chains.py`, `tests/test_ontology_restrictions.py`, `tests/test_ontology_rdf.py`, `tests/test_ontology_conformance.py` |
 | E | `src/gestaltdb/reasoning/equality.py` | `tests/test_reasoning_equality.py` |
 | V | `src/gestaltdb/reasoning/validation.py`, `src/gestaltdb/reasoning/structural.py` | `tests/test_reasoning_validation.py`, `tests/test_reasoning_structural.py` |
+| U | `src/gestaltdb/reasoning/signed.py`, `src/gestaltdb/reasoning/adapters/signed.py`, `src/gestaltdb/reasoning/adapters/signed_range.py`, `src/gestaltdb/reasoning/adapters/conflicts.py`, `docs/reasoning-validation.rst` | `tests/test_reasoning_signed.py`, `tests/test_reasoning_signed_range.py`, `tests/test_reasoning_conflicts.py` |
+| Y | `src/gestaltdb/reasoning/identity.py`, `src/gestaltdb/reasoning/adapters/identity_history.py`, `docs/counterparty-reconciliation.rst` | `tests/test_reasoning_identity.py`, `tests/test_reasoning_identity_history.py`, `tests/test_counterparty_reconciliation.py` |
 | M | `src/gestaltdb/reasoning/maintenance.py`, `src/gestaltdb/_graph/truth_maintenance.py` | `tests/test_reasoning_maintenance.py`, `tests/test_reasoning_deletion.py`, `tests/test_truth_maintenance.py`, `tests/test_reasoning_dependency_lookups.py` |
 | S | `src/gestaltdb/reasoning/adapters/session_store.py`, `src/gestaltdb/reasoning/adapters/authenticated_sessions.py` | `tests/test_reasoning_sessions_durable.py`, `tests/test_reasoning_authenticated_sessions.py`, `tests/test_reasoning_crash_evidence.py` |
 | G | `src/gestaltdb/reasoning/adapters/publication.py`, `src/gestaltdb/reasoning/adapters/range_publication.py`, `src/gestaltdb/reasoning/generation.py` | `tests/test_reasoning_generations.py`, `tests/test_reasoning_publication_freshness.py`, `tests/test_reasoning_bound_range_publication.py` |
@@ -178,7 +182,7 @@ See the [reasoning feature tracker in Google Sheets](https://docs.google.com/spr
 | GR-001 | Stable entity & relationship IDs | Available | F,H | Stable external IDs and immutable version identities survive reopen. |
 | GR-002 | Typed binary relationships | Available | R,H | Stored directed typed adjacency and binary fact relations. |
 | GR-003 | Subject-predicate-object claims | Available | F | Sourced claims remain separate from mutable graph edges. |
-| GR-004 | Positive/negative evidence | Available | F | Independent polarity with supported/refuted/both/unknown status; not negative rule premises. |
+| GR-004 | Positive/negative evidence | Available | F,U | Independent claim polarity with supported/refuted/both/unknown status. A negative claim is data; a `Denied` premise explicitly matches that evidence. |
 | GR-005 | Sourced claim metadata | Available | F | Agent/source/world/confidence persisted; confidence is metadata. |
 | GR-006 | Bitemporal immutable versions | Available | F,H | Append-only versions and valid/system horizons. |
 | GR-007 | Arbitrary-arity internal relations | Available | T | Executable typed n-ary facts/rules; structural relational IR remains a separate surface. |
@@ -226,7 +230,7 @@ See the [reasoning feature tracker in Google Sheets](https://docs.google.com/spr
 | GR-049 | Parallel rule execution | Deferred | A,C | Polars native threading is not a parallel rule scheduler or demonstrated scaling contract. |
 | GR-050 | Work-queue-driven inference | Available | R,M | Predicate-triggered round dispatch and changed-predicate insertion scheduling; no asynchronous native queue. |
 | GR-051 | Multi-head normalization | Available | T | Explicit normalization to single-head rules. |
-| GR-052 | Class assertions | Available | O | Explicit class membership vocabulary and graph mapping. |
+| GR-052 | Class assertions | Available | O,Y | Explicit class membership vocabulary and graph mapping; identity declarations read class membership under `TYPE_PREDICATE`. |
 | GR-053 | Subclass closure | Available | O | Named subclass inheritance compiled to recursive Horn rules. |
 | GR-054 | Subproperty closure | Available | O | Named subproperty propagation under selected profile. |
 | GR-055 | Domain & range | Available | O | Entail membership from subjects/objects; not shape validation. |
@@ -234,17 +238,17 @@ See the [reasoning feature tracker in Google Sheets](https://docs.google.com/spr
 | GR-057 | Transitive relationships | Partial | O,A | Correct indexed closure and optional Polars prototype; no general native performance certification. |
 | GR-058 | Reflexive/irreflexive | Available | O,V | Scoped reflexivity plus explicit irreflexive-conflict reports; no unscoped reflexivity. |
 | GR-059 | Equivalent classes/properties | Available | O | Named bidirectional implications, not general anonymous OWL equivalence. |
-| GR-060 | Property chains | Partial | O | Two-link chains compile; arbitrary-length imported chains not supported. |
-| GR-061 | Disjoint classes/properties | Partial | V | Class disjointness reports delivered; general property-disjointness axioms absent. |
+| GR-060 | Property chains | Partial | O | Ordered chains of two to eight links compile to Horn rules; arbitrary-length chains remain unsupported. |
+| GR-061 | Disjoint classes/properties | Partial | V,O,U | Class disjointness and named disjoint-object-property conflicts are reported as validation, not denials; general OWL property expressions remain unsupported. |
 | GR-062 | sameAs / differentFrom | Available | E | Scoped links, canonicalization and inequality evidence; no physical merge. |
-| GR-063 | Functional/inverse functional | Partial | E,V | Functional conflict reports/explicit equality links; no general inverse-functional compiler support. |
+| GR-063 | Functional/inverse functional | Partial | E,V,Y | Functional conflict reports and scoped entity-only identity resolution with opt-in explicit `SameAs` links; no general OWL identity entailment. |
 | GR-064 | Intersection/union class expressions | Partial | O | Horn-safe directional named forms; disjunctive heads/complements not inferred. |
 | GR-065 | Complement class expressions | Deferred | C | No general complement semantics; scoped absence is not OWL complement. |
 | GR-066 | Existential class restrictions | Experimental | L | Bounded selected EL feasibility only; general ontology compiler restrictions deferred. |
-| GR-067 | Universal class restrictions | Deferred | C | No general allValuesFrom support. |
-| GR-068 | Value/self restrictions | Deferred | C | No general hasValue/hasSelf compiler support. |
-| GR-069 | Cardinality constraints | Partial | V,C | Closed-class fact-count validation exists; equality-normalized OWL filler cardinality reasoning absent. |
-| GR-070 | HasKey identity | Deferred | C | No property-key identity inference. |
+| GR-067 | Universal class restrictions | Partial | O | Named `allValuesFrom` subclass restrictions classify existing fillers. General anonymous expressions and filler generation are unsupported. |
+| GR-068 | Value/self restrictions | Partial | O | Named `hasValue`/`hasSelf` subclass restrictions and explicit `ClassifyFromValue`/`ClassifyFromSelf` converses; no general anonymous expressions. |
+| GR-069 | Cardinality constraints | Partial | V,Y,C | Closed-class fact-count validation and observed distinct filler counts modulo known equality; not OWL cardinality entailment. |
+| GR-070 | HasKey identity | Partial | Y,O | Named, class-scoped entity keys report matches and can emit explicit `SameAs` links. General OWL/datatype keys and physical merges are unsupported. |
 | GR-071 | Ontology satisfiability | Partial | V,L | Static subclass/disjoint class conflicts and experimental EL oracle; not complete satisfiability. |
 | GR-072 | Complete OWL2 DL reasoning | Deferred | C,L | Explicit research non-goal, no production DL/JVM reasoner. |
 | GR-073 | Immutable rule justifications | Available | F,M | Stored rule/premise versions and exact historical explanation evidence. |
@@ -261,13 +265,13 @@ See the [reasoning feature tracker in Google Sheets](https://docs.google.com/spr
 | GR-084 | Minimal explanations | Partial | X | Deterministic bounded one-step minimum-premise selection; global recursive minimality deferred. |
 | GR-085 | Ranked provenance | Partial | X,C | Deterministic top-k one-step supports; no probabilistic semiring propagation. |
 | GR-086 | Four-valued claim status | Available | F | Unknown/support/refutation/both remain distinct. |
-| GR-087 | Explicit negative rule premises | Deferred | V,C | Ground denials validate positives; no signed-denial rule premise mechanism. |
+| GR-087 | Explicit negative rule premises | Partial | U | Bounded `Denied` premises match explicit negative evidence in a separate signed evaluator and point/range adapters. No negation as failure, aggregates, or stored-rule dispatch in that evaluator. |
 | GR-088 | Negation as failure | Available | R,T | Absence only under explicit stratified closed predicates. |
-| GR-089 | Class disjointness conflicts | Available | V | Bounded non-explosive conflict evidence. |
-| GR-090 | Inequality conflicts | Available | E | DifferentFrom versus equality-path evidence reported in scope. |
-| GR-091 | Functional property checks | Available | E,V | Explicit conflict/equality policy for supported functional properties. |
+| GR-089 | Class disjointness conflicts | Available | V,U | Bounded non-explosive conflict reports; pinned validation retains verified premise supports. |
+| GR-090 | Inequality conflicts | Available | E,U | DifferentFrom versus equality-path evidence reported in scope; pinned conflicts retain exact premise provenance. |
+| GR-091 | Functional property checks | Available | E,Y,V,U | Functional conflict checking and named identity resolution are distinct. Opt-in equality links do not merge records. |
 | GR-092 | Datatype canonicalization | Available | T | Strict finite lexical/value vocabulary including instant microseconds; not full RDF datatype facets. |
-| GR-093 | Constraint provenance | Partial | V | Logical supporting facts and canonical constraint IDs; not arbitrary source axiom/claim-version provenance. |
+| GR-093 | Constraint provenance | Partial | V,U | Logical supporting facts, canonical constraint IDs, and pinned claim-version supports. Caller-supplied `AxiomRef` metadata is not authenticated axiom provenance. |
 | GR-094 | Classical/paraconsistent profiles | Partial | C,V | Explicit named non-explosive profiles/gates; no general selectable classical OWL calculus. |
 | GR-095 | Predicate-level closed-world scope | Available | T,R | Explicit closed declarations and negative-cycle rejection. |
 | GR-096 | SHACL-style validation kernels | Partial | V | Required/cardinality/literal-kind/choice kernels on closed classes; not SHACL shape language. |
@@ -306,7 +310,7 @@ See the [reasoning feature tracker in Google Sheets](https://docs.google.com/spr
 | GR-129 | Completeness profile tests | Available | O,C | Selected named-profile oracle/conformance corpus; no complete RDFS/OWL standards badge. |
 | GR-130 | Deterministic repeated-run tests | Available | R,V | Deterministic logical closure/report ordering and retry tests; freshly allocated version IDs need not match. |
 | GR-131 | Native/Python property tests | Experimental | A | Randomized Polars/reference closure parity for prototype fragment; no bespoke native engine exists. |
-| GR-132 | RDF/OWL import normalization | Partial | O | Strict bounded offline supported forms; general RDF/OWL import semantics rejected. |
+| GR-132 | RDF/OWL import normalization | Partial | O | Bounded offline forms include ordered chains and named restrictions, with separate disjoint-property constraints and identity declarations. No general RDF/OWL, ABox, existential, or complement import semantics. |
 | GR-133 | Inference-specific benchmark suite | Available | Z | Separate extraction/evaluation/update/range/publication evidence; measured workloads only. |
 | GR-134 | Operator-level timing/memory | Partial | P,Z | Timings/work/whole-worker RSS exist; not complete per-operator CPU/allocation/spill/backend-I/O accounting. |
 | GR-135 | Snapshot/plan compatibility checks | Available | P,G,S | Exact program/catalog/source/policy/dictionary identities and stale-generation rejection. |

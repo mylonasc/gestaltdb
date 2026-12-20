@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ...epistemic import ClaimObjectKind, ClaimPolarity
+from ...horizons import EMPTY_HORIZON_POLICY, HorizonPolicy, intersect_horizon_policies
 from ...readview import GraphReadView, ReadViewProvenance, ProvenanceMismatchError
 from ...temporal import TemporalInstant
 from ...versioning import ClaimVersion
@@ -134,7 +135,8 @@ class RangeReasoningResult:
                 raise ReasoningError(f"{name} must be a non-negative integer")
 
 
-def _history_segments(view, source, bounds, check, *, selects_claim=None):
+def _history_segments(view, source, bounds, check, *, selects_claim=None,
+                      horizon_policy: HorizonPolicy = EMPTY_HORIZON_POLICY):
     """Cut at every version boundary, including withdrawals and corrections."""
     cuts = {source.valid_start_us, source.valid_end_us}
     history = 0
@@ -147,12 +149,18 @@ def _history_segments(view, source, bounds, check, *, selects_claim=None):
                 if len(cuts) - 1 > bounds.max_segments:
                     raise ReasoningLimitError("range extraction exceeded max_segments")
 
-    for version in view.iter_claim_versions():
+    version_iter = (
+        view.iter_claim_versions()
+        if horizon_policy.is_empty
+        else view.iter_claim_versions(horizon_policy=horizon_policy)
+    )
+    for version in version_iter:
         check()
         history += 1
         if history > bounds.max_history_versions:
             raise ReasoningLimitError("range extraction exceeded max_history_versions")
-        if not isinstance(version, ClaimVersion) or not 0 < version.commit_id <= source.commit_horizon:
+        if (not isinstance(version, ClaimVersion) or not 0 < version.commit_id <= source.commit_horizon
+                or not horizon_policy.matches(version.horizons)):
             raise ProvenanceMismatchError("invalid pinned historical claim version")
         if selects_claim is None:
             add_boundaries(version.valid)
@@ -193,6 +201,9 @@ class _RangeSource:
         identity = GenerationIdentity(source, _context(provenance, world, program.digest, selection, mapping, start, end),
                                       program.digest, catalog.digest, PROFILE, DICTIONARY)
         self.binding = RangeGenerationBinding(identity, provenance, selection, mapping)
+        self._effective_horizon = intersect_horizon_policies(
+            provenance.horizon_policy, selection.horizon_policy, error_cls=ProvenanceMismatchError
+        )
         self.view, self.graph, self.store = view, view._graph, view._graph.store
         self.serializer = self.graph.serializer
         self.bounds, self.cancel = bounds, cancel
@@ -212,19 +223,27 @@ class _RangeSource:
         self.check(authenticate=True)
         p, identity = self.binding.provenance, self.binding.identity
         source, bounds = identity.source, self.bounds
-        history, segments = _history_segments(self.view, source, bounds, self.check)
+        history, segments = _history_segments(
+            self.view, source, bounds, self.check, horizon_policy=self._effective_horizon
+        )
         found, scanned = {}, 0
+        query_kwargs: dict[str, object] = {}
+        if not self._effective_horizon.is_empty:
+            query_kwargs["horizon_policy"] = self._effective_horizon
         for segment in segments:
             self.check()
             scope = SessionScope(identity.context.world, segment.start, self.binding.selection, self.binding.mapping)
             agents, sources = _filters(scope)
             instant = TemporalInstant(segment.start)
             for version in self.view.iter_claims_as_of(valid_time=instant, world=scope.world,
-                    polarity=ClaimPolarity.POSITIVE, object_kind=ClaimObjectKind.ENTITY):
+                    polarity=ClaimPolarity.POSITIVE, object_kind=ClaimObjectKind.ENTITY,
+                    **query_kwargs):
                 self.check()
                 scanned += 1
                 if scanned > bounds.max_scanned_claims:
                     raise ReasoningLimitError("range extraction exceeded max_scanned_claims")
+                if not self._effective_horizon.matches(version.horizons):
+                    raise ProvenanceMismatchError("range evidence falls outside pinned horizon")
                 try:
                     claim = _check_version(version, p.commit_horizon, instant, scope, agents, sources)
                 except _SkipVersion:

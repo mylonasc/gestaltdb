@@ -469,6 +469,9 @@ def evaluate_modal(
             w: {"scopeId": m.scope.scope_id, "mappingDigest": m.digest}
             for w, m in sorted(world_mappings.items())
         }
+    horizon_policy = getattr(view, "horizon_policy", None)
+    if horizon_policy is not None and not horizon_policy.is_empty:
+        explanation["horizonPolicy"] = horizon_policy.to_dict()
     return ModalEntailmentResult(_status(value), _confidence(value), explanation)
 
 

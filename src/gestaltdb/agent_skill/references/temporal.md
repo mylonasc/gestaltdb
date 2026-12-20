@@ -17,6 +17,9 @@ packaged `temporal_reasoning` topic and `docs/reasoning-temporal.rst`.
 - Temporal node/edge versions are separate from mutable current-state records.
 - Claim/node/edge retractions require same-kind asserted temporal history or an earlier assertion in the same batch. Unknown IDs fail before allocating a commit; repeated retractions of known IDs remain valid, with no validity-overlap requirement.
 - Valid intervals are half-open `[start, end)`; system horizons are inclusive visible commit prefixes.
+- Optional **named ordered horizons** (`horizons={...}` or shortcut `knowledge_time=...`) tag versioned node, edge, and claim writes with immutable ordered scalar coordinates (`TemporalInstant`/aware `datetime`, exact 64-bit `int`, finite `float`, or UTF-8 `str`; `bool` rejected). Query with `horizon_policy=HorizonPolicy(...)` or `knowledge_horizon=...` on `get_*_as_of`, `iter_*_as_of`, `iter_*_versions`, `open_read_view`, `ClaimSelection`, and `graph.rules`.
+- `HorizonPolicy` supports filter-only bounds (`order_by=()`) and backfillable clock precedence (`order_by=("knowledge_time", ...)`, maximizing `(*axis_values, commit_id, commit_ordinal)` so out-of-order backfills resolve accurately). Corrections inherit superseded horizons when omitted; retractions inherit them when `supersedes_version_id` is passed without explicit `horizons`.
+- Horizons are indexed natively in `temporal_v1_horizon` (`format_version: 6`) and pushed down before hydration when `missing="exclude"`. Legacy `format_version: 5` indexes stay readable when no horizon policy is active, and fail closed on horizon queries until `rebuild_temporal_indexes()` runs.
 - Temporal versions and read views live on `graph.temporal`. Use
   `graph.temporal.open_read_view(graph, manifest=graph.manifest,
    database_id=graph.database_id, valid_time=...)` to pin temporal graph/claim
@@ -62,6 +65,43 @@ with TemporaryDirectory() as tmpdir:
             delete_legacy=True,
             delete_current_edge=lambda key: graph.edges.delete(key),
         )
+    finally:
+        graph.close()
+```
+
+### Out-Of-Order Knowledge Horizon Example
+
+```python
+from tempfile import TemporaryDirectory
+
+from gestaltdb import HorizonBound, HorizonPolicy
+from gestaltdb.graphdb import GraphDB, Node
+
+with TemporaryDirectory() as tmpdir:
+    graph = GraphDB.create(f"{tmpdir}/graph", backend="lmdb", serializer="json")
+    try:
+        ch15 = graph.temporal.put_node_version(
+            Node("suspect", labels=["Person"], properties={"role": "culprit"}),
+            valid=(0, 100),
+            knowledge_time=15,
+        )
+        ch12 = graph.temporal.put_node_version(
+            Node("suspect", labels=["Person"], properties={"role": "naturalist"}),
+            valid=(0, 100),
+            knowledge_time=12,
+        )
+        assert graph.temporal.get_node_as_of("suspect", valid_time=50, knowledge_horizon=12).version_id == ch12.version_id
+        assert graph.temporal.get_node_as_of("suspect", valid_time=50, knowledge_horizon=15).version_id == ch15.version_id
+
+        policy = HorizonPolicy(
+            bounds=(("knowledge_time", HorizonBound.at_most(12)),),
+            order_by=("knowledge_time",),
+        )
+        with graph.temporal.open_read_view(
+            graph, manifest=graph.manifest, database_id=graph.database_id,
+            valid_time=50, horizon_policy=policy,
+        ) as view:
+            assert view.get_node_as_of("suspect").node.properties["role"] == "naturalist"
     finally:
         graph.close()
 ```

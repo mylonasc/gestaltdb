@@ -24,6 +24,7 @@ packaged `datalog` topic, not on `graph.rules`.
 - `retract_claim` rejects unknown identities, including with an explicit validity interval. Published assertions (or earlier assertions in the same commit batch) establish identity; a retraction-only history does not. Use `iter_claim_versions` to inspect retraction history.
 - `claim_status` returns `ClaimStatus.SUPPORTED`, `REFUTED`, `BOTH`, or `UNKNOWN` under open-world semantics.
 - Pass either `system_time` or `through_commit` for historical knowledge. A `GraphReadView` pins the horizon and supplies a default valid time.
+- Pass optional `horizons={...}` or `knowledge_time=...` on `assert_claim`, `correct_claim`, `retract_claim`, and `assert_world_accessibility` to index domain observation/discourse clocks separately from `commit_id`. Pin reads with `knowledge_horizon=...` or `horizon_policy=HorizonPolicy(...)` on `open_read_view`, `get_claim_as_of`, `iter_claims_as_of`, `claim_status`, `ClaimSelection`, and `graph.rules` (`run`, `maintain`, `explain`); `PinnedClaimSource` intersects view and selection horizons and fails closed on widening or `order_by` conflicts.
 - Deferred claim writes make the temporal index family stale; rebuild the temporal indexes before indexed reads.
 - All claim writes/reads live on `graph.epistemic` (`assert_claim`, `correct_claim`, `retract_claim`, `iter_claims_as_of`, `claim_status`).
 - `graph.rules.create_rule(name, when=[...], then=...)` versions safe positive Horn rules; head variables must be bound in the body and predicates must be constants.

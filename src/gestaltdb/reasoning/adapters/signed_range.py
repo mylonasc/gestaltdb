@@ -133,7 +133,10 @@ def evaluate_signed_range(view: GraphReadView, program: SignedProgram, *, end_us
                     and (agents is None or claim.agent in agents)
                     and (sources is None or claim.source in sources))
 
-        _, spans = _history_segments(pinned._pinned, source, source_limits, check, selects_claim=selects_claim)
+        _, spans = _history_segments(
+            pinned._pinned, source, source_limits, check,
+            selects_claim=selects_claim, horizon_policy=pinned._effective_horizon,
+        )
         segments = []
         for span in spans:
             check()

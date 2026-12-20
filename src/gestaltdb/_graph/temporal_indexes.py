@@ -31,6 +31,7 @@ from .temporal_keys import temporal_instant_index_value, temporal_locator, tempo
 from .temporal_sequence import read_temporal_sequence
 from .temporal_types import ExactEntry, IndexState, IndexWriter, RangeEntry
 from ..epistemic import ClaimObjectKind, ClaimPolarity
+from ..horizons import encode_horizon_value
 
 INDEX_STATE_KEY = b"temporal:indexes:v1:state"
 VERSION_INDEX = "temporal_v1_version"
@@ -39,6 +40,7 @@ LOGICAL_VALID_INDEX = "temporal_v1_logical_valid"
 VALID_END_INDEX = "temporal_v1_valid_end"
 OPEN_END = b"g" * 16
 SYSTEM_INDEX = "temporal_v1_system_commit"
+HORIZON_INDEX = "temporal_v1_horizon"
 EDGE_OUT_INDEX = "temporal_v1_edge_out"
 EDGE_IN_INDEX = "temporal_v1_edge_in"
 NODE_CATALOG_INDEX = "temporal_v1_node_catalog"
@@ -62,7 +64,7 @@ def load_index_state(store: KVStore, state_key: bytes) -> IndexState | None:
             # Later temporal stages added catalogs and epistemic indexes.
             # Older derived indexes must be rebuilt before querying.
             return None
-        if value.get("format_version") != 5:
+        if value.get("format_version") not in {5, 6}:
             raise ValueError
         indexed = value["indexed_through_commit"]
         generation = value["active_generation"]
@@ -122,7 +124,7 @@ def persist_index_state(store: KVStore, state_key: bytes, commit_id: int,
     store.put_metadata(
         state_key,
         canonical_json_bytes({
-            "format_version": 5,
+            "format_version": 6,
             "active_generation": generation,
             "indexed_through_commit": commit_id,
             "visibility_checksum": visibility_checksum(
@@ -133,7 +135,7 @@ def persist_index_state(store: KVStore, state_key: bytes, commit_id: int,
 
 
 def ensure_temporal_indexes(store: KVStore, state_key: bytes, stale_key: bytes,
-                            horizon: int) -> None:
+                            horizon: int, *, require_horizons: bool = False) -> None:
     """Fail closed when temporal indexes are stale or checksums diverge."""
     _index_maintenance.ensure_indexes_current(store, stale_key, "temporal")
     indexed = index_state_horizon(store, state_key)
@@ -141,8 +143,10 @@ def ensure_temporal_indexes(store: KVStore, state_key: bytes, stale_key: bytes,
         return
     if indexed is None or indexed < horizon:
         raise RuntimeError("stale indexes require rebuild before query: temporal")
-    state = load_index_state(store, state_key)
-    if cast(IndexState, state)["visibility_checksum"] != visibility_checksum(store, indexed):
+    state = cast(IndexState, load_index_state(store, state_key))
+    if require_horizons and state["format_version"] < 6:
+        raise RuntimeError("stale indexes require rebuild before query: temporal")
+    if state["visibility_checksum"] != visibility_checksum(store, indexed):
         raise TemporalCorruptionError("temporal index generation visibility checksum mismatch")
 
 
@@ -258,6 +262,13 @@ def temporal_index_entries(version: TemporalVersion, *, generation: int) -> tupl
         )
         for family, parts, _, value in interval_ranges
     )
+    for axis, horizon_value in version.horizons.items():
+        ranges.append((
+            HORIZON_INDEX,
+            [axis.encode("utf-8")],
+            encode_horizon_value(horizon_value),
+            locator,
+        ))
     exact = [
         (index_name(name, generation), parts, value)
         for name, parts, value in exact
