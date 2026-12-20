@@ -73,5 +73,7 @@ does not substitute an editable checkout for installed-artifact acceptance.
 - Source identity tests run against a fixed checkout. Finish edits/commits before
   starting the full suite; do not change the checkout during source-attested tests.
 
-These checks do not replace the editorial contract, browser layout/clipboard
-checks, or final cross-audience/package acceptance in DOC-10.
+These checks do not replace editorial review, browser layout/clipboard checks,
+or rerunning the applicable packaged and user-facing examples. See closed
+[DOC-10 (#490)](https://github.com/mylonasc/gestaltdb/issues/490) for the original
+acceptance record.

@@ -2,12 +2,17 @@
 
 Parent: [#480](https://github.com/mylonasc/gestaltdb/issues/480).
 Foundation: [DOC-01 #481](https://github.com/mylonasc/gestaltdb/issues/481).
-Baseline: v0.17.0 (`8199b1d1025ae64967f8fa300f9542a324a15bd3`).
+Inventory baseline: v0.17.0 (`8199b1d1025ae64967f8fa300f9542a324a15bd3`).
+
+The restructuring epic and [DOC-10 acceptance (#490)](https://github.com/mylonasc/gestaltdb/issues/490)
+are closed. Keep the inventory as a coverage and ownership map, not a list of
+outstanding work. Track present-day drift in [#605](https://github.com/mylonasc/gestaltdb/issues/605)
+and graphics debt in [#495](https://github.com/mylonasc/gestaltdb/issues/495).
 
 ## Artifacts
 
 - `capabilities.json`: source/test-backed capability-family matrix. Each row has
-  an owner, status, existing documentation and a specific remediation gap.
+  an owner, status, existing documentation, and a coverage or gap note.
 - `documents.json`: exhaustive classification of current Sphinx pages, packaged
   agent Markdown resources and cross-surface entry points. Groups share an
   audience, role, disposition and rationale; they are not a proposed deletion list.
@@ -49,8 +54,9 @@ the review. No spreadsheet or optional backend is needed.
 ## Reading the matrix
 
 `existing_docs` are **coverage pointers**, not certification that those pages are
-complete tutorials or that their examples run. `gap` records the next required
-change; `owner` is the slice accountable for resolving it. `status` distinguishes
+complete tutorials or that their examples run. The legacy `gap` field records
+coverage decisions or a remaining limitation; it does not make a completed slice
+an open task. `owner` records original slice ownership. `status` distinguishes
 supported families from opt-in experiments, compatibility shims and deferred
 proposals. A family marked supported does not imply that every combination of its
 features or every backend supports the same contract.
@@ -72,5 +78,5 @@ claim that all cited tests were rerun during the inventory pass.
 6. Record visuals as `VIS-*` items linked to the graphics issue; a prose guide
    does not have to wait for an optional animation to ship.
 
-DOC-10 performs final audience-journey reconciliation; the existence checker is
-not a substitute for that acceptance review.
+Existence checks do not substitute for rerunning relevant user journeys when
+the behavior or examples change.

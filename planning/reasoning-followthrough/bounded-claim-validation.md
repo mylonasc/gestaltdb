@@ -1,7 +1,9 @@
 # Bounded authenticated claim-read work — #314
 
-Target: `feature/onto-dev-epic-2`, never `main`. Parent review #200 / roadmap #156;
-unblocks the larger authenticated measurement portion of #194. PR #315.
+Historical implementation note for PR #315. The original target was
+`feature/onto-dev-epic-2`; it does not configure current PRs. See the
+[extraction guide](../../docs/reasoning-extraction.rst) for current behavior
+and #194 for the later measurement and adoption decision.
 
 ## Protocol and unchanged boundaries
 

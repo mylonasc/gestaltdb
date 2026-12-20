@@ -1,6 +1,10 @@
 # Inferred query and immutable sampler acceptance workflow — #256
 
-Status: executable scenario milestone implemented in
+**Current disposition:** [#256](https://github.com/mylonasc/gestaltdb/issues/256)
+is closed. See [reasoning workflows](../../docs/reasoning-workflows.rst) for the
+current integration paths and their limits.
+
+The executable scenario is implemented in
 `tests/test_reasoning_inferred_consumers.py` (see
 `docs/reasoning-inferred-consumers.rst`): session query, caller-driven
 publication into a managed world, correct/retract transitions with
@@ -8,9 +12,8 @@ fresh-recomputation parity and pinned-reader stability. Sampler-artifact
 slice implemented in `reasoning/adapters/inferred_sampler.py`
 (`tests/test_reasoning_inferred_sampler.py`): explicit inferred-node/edge
 selection with generation provenance, mismatch/overwrite fail-closed, old
-artifacts stable across generations. Blocked-by notes: #248 and
-#251 merged (durable sessions included); #249 planner merged (binding/pushdown still open); #254 sweep
-prototype merged.
+artifacts stable across generations. The original prerequisite work (#248,
+#249, #251 and #254) is historical, not a list of current blockers.
 
 ## End-to-end fixture
 
