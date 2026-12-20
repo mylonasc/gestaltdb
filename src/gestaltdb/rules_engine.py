@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 from ._graph import stored_rules as _stored_rules
 from ._graph.temporal_types import PointInput
+from .horizons import HorizonInput, HorizonPolicy
 from .ingestion import IndexMaintenanceMode
 from .rules import ClaimExplanation, RuleRunResult, RuleVersion, TruthMaintenanceResult
 from .temporal import TemporalInstant
@@ -84,7 +85,9 @@ class RulesEngine:
 
     def run(self, *, as_of: PointInput, system_time: PointInput | None = None, world: str | None = None,
             max_iterations: int = 100, max_derivations: int = 10_000,
-            max_justifications: int = 100_000, index_mode: str | IndexMaintenanceMode = "maintain") -> RuleRunResult:
+            max_justifications: int = 100_000, index_mode: str | IndexMaintenanceMode = "maintain",
+            horizon_policy: HorizonPolicy | None = None,
+            knowledge_horizon: HorizonInput | None = None) -> RuleRunResult:
         """Evaluate active rules semi-naively and persist a bounded fixpoint.
 
         Examples:
@@ -114,6 +117,7 @@ class RulesEngine:
             world=world, max_iterations=max_iterations,
             max_derivations=max_derivations,
             max_justifications=max_justifications, index_mode=index_mode,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon,
         )
 
     def last_maintenance_instant(self) -> TemporalInstant | None:
@@ -123,19 +127,25 @@ class RulesEngine:
 
     def maintain(self, *, as_of: PointInput | None = None, system_time: PointInput | None = None, world: str | None = None,
                  max_iterations: int = 100, max_derivations: int = 10_000,
-                 max_justifications: int = 100_000, index_mode: str | IndexMaintenanceMode = "maintain") -> TruthMaintenanceResult:
+                 max_justifications: int = 100_000, index_mode: str | IndexMaintenanceMode = "maintain",
+                 horizon_policy: HorizonPolicy | None = None,
+                 knowledge_horizon: HorizonInput | None = None) -> TruthMaintenanceResult:
         """Reconcile derived claims with the current rule fixpoint."""
         return _truth_maintenance.maintain_truth(
             self._temporal, self._truth_state_key, as_of=as_of,
             system_time=system_time, world=world,
             max_iterations=max_iterations, max_derivations=max_derivations,
             max_justifications=max_justifications, index_mode=index_mode,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon,
         )
 
     def explain(self, claim_id: str, *, valid_time: PointInput, system_time: PointInput | None = None,
-                max_depth: int = 100, max_nodes: int = 10_000) -> ClaimExplanation | None:
+                max_depth: int = 100, max_nodes: int = 10_000,
+                horizon_policy: HorizonPolicy | None = None,
+                knowledge_horizon: HorizonInput | None = None) -> ClaimExplanation | None:
         """Return a finite derivation graph for a visible historical claim."""
         return _truth_maintenance.explain_claim(
             self._temporal, claim_id=claim_id, valid_time=valid_time,
             system_time=system_time, max_depth=max_depth, max_nodes=max_nodes,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon,
         )

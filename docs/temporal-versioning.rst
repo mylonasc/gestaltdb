@@ -198,6 +198,83 @@ graph handle.
        snapshot = view.build_sampler_snapshot("snapshots/2025-01-01")
        token = view.provenance.token
 
+.. _temporal-horizons-reference:
+
+Named Ordered Horizons (Clocks and Knowledge Time)
+--------------------------------------------------
+
+In addition to ``valid`` (1D domain validity interval) and ``commit_id`` (MVCC
+durability order), versioned node, edge, and claim writes accept optional
+immutable scalar coordinates via ``horizons={...}`` or the ``knowledge_time``
+shortcut (which maps to ``horizons["knowledge_time"]``). Supported coordinate
+kinds are ``TemporalInstant`` (or timezone-aware ``datetime``), exact signed
+64-bit ``int``, finite ``float``, and bounded UTF-8 ``str``. Corrections
+inherit the superseded version's horizons when omitted; retractions inherit
+them when ``supersedes_version_id`` is supplied and ``horizons`` is omitted.
+
+``HorizonPolicy`` (:mod:`gestaltdb.horizons`, also re-exported from
+:mod:`gestaltdb`) defines kind-strict range bounds (``HorizonBound``), a
+missing-axis policy (``"exclude"`` by default, or ``"include"``), and optional
+precedence axes ``order_by``:
+
+* **Filter-only mode** (``order_by=()``): candidate versions are filtered via
+  the generic ``temporal_v1_horizon`` range index before payload hydration, and
+  ``(commit_id, commit_ordinal)`` remains the winner order.
+* **Ordered-clock mode** (e.g., ``HorizonPolicy.knowledge_horizon(h)`` or
+  ``order_by=("chapter", "scene")``): winner selection maximizes
+  ``(*axis_values, commit_id, commit_ordinal)``, so out-of-order historical
+  backfills, errata corrections, and horizon-scoped retractions resolve
+  deterministically for any ``(valid_time, horizon_policy, through_commit)``.
+
+``open_read_view(..., horizon_policy=..., knowledge_horizon=...)`` hashes
+non-empty policies into ``ReadViewProvenance.token`` and enforces them across
+as-of reads, version iteration, range extraction, ``modal-epistemic``
+evaluation, and ``PinnedClaimSource`` (whose ``ClaimSelection`` may narrow a
+view's horizon but fails closed with ``ProvenanceMismatchError`` on widening or
+``order_by`` conflicts). ``graph.rules.run``, ``maintain``, and ``explain``
+accept the same optional ``horizon_policy`` / ``knowledge_horizon`` keywords.
+
+When horizons are omitted, envelopes, index writes, ``ReadViewProvenance``
+tokens, and ``ClaimSelection.policy_id`` remain byte-identical to pre-horizon
+releases. Legacy ``format_version: 5`` temporal indexes stay readable for
+ordinary bitemporal queries and fail closed for horizon queries until rebuilt
+to ``format_version: 6``.
+
+.. code-block:: python
+
+   from tempfile import TemporaryDirectory
+   from gestaltdb import HorizonBound, HorizonPolicy
+   from gestaltdb.graphdb import GraphDB, Node
+
+   with TemporaryDirectory() as directory:
+       graph = GraphDB.create(f"{directory}/db", backend="lmdb", serializer="json")
+       try:
+           # Out-of-order backfill: chapter 15 committed before chapter 12.
+           ch15 = graph.temporal.put_node_version(
+               Node("suspect", properties={"role": "culprit"}),
+               valid=(0, 100),
+               knowledge_time=15,
+           )
+           ch12 = graph.temporal.put_node_version(
+               Node("suspect", properties={"role": "naturalist"}),
+               valid=(0, 100),
+               knowledge_time=12,
+           )
+           assert graph.temporal.get_node_as_of("suspect", valid_time=50, knowledge_horizon=12).version_id == ch12.version_id
+           assert graph.temporal.get_node_as_of("suspect", valid_time=50, knowledge_horizon=15).version_id == ch15.version_id
+
+           with graph.temporal.open_read_view(
+               graph, manifest=graph.manifest, database_id=graph.database_id,
+               valid_time=50,
+               horizon_policy=HorizonPolicy(
+                   bounds=(("knowledge_time", HorizonBound.at_most(12)),),
+                   order_by=("knowledge_time",),
+               ),
+           ) as view:
+               assert view.get_node_as_of("suspect").node.properties["role"] == "naturalist"
+       finally:
+           graph.close()
+
 Pass ``system_time=...`` to capture the visible prefix at a historical system
 instant, or ``through_commit=...`` to select a commit directly; these options
 are mutually exclusive.

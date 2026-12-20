@@ -121,7 +121,8 @@ def _check_version(version: ClaimVersion, horizon: int, instant: TemporalInstant
         raise ProvenanceMismatchError("claim falls outside the pinned session scope")
     if (not version.valid.contains(instant) or claim.world != scope.world
             or claim.polarity is not ClaimPolarity.POSITIVE
-            or claim.object_kind is not ClaimObjectKind.ENTITY):
+            or claim.object_kind is not ClaimObjectKind.ENTITY
+            or not scope.selection.horizon_policy.matches(version.horizons)):
         # Valid but out-of-scope input (another world, a different validity
         # window, non-entity content): skip, do not ingest.
         raise _SkipVersion()
@@ -149,7 +150,10 @@ def _full_scan(graph: GraphDB, scope: SessionScope, horizon: int, *,
     instant = TemporalInstant(scope.valid_time_us)
     agents, sources = _filters(scope)
     seen: dict[str, tuple[str, TypedFact]] = {}
-    with graph.temporal.open_read_view(graph, manifest=graph.manifest, database_id=graph.database_id, valid_time=instant) as view:
+    view_kwargs: dict[str, object] = {}
+    if not scope.selection.horizon_policy.is_empty:
+        view_kwargs["horizon_policy"] = scope.selection.horizon_policy
+    with graph.temporal.open_read_view(graph, manifest=graph.manifest, database_id=graph.database_id, valid_time=instant, **view_kwargs) as view:
         iterator = iter(view.iter_claims_as_of(world=scope.world, polarity=ClaimPolarity.POSITIVE,
                                                object_kind=ClaimObjectKind.ENTITY))
         count = 0
@@ -240,7 +244,10 @@ def start_session(graph: GraphDB, program: GenericProgram, catalog: RuleCatalog,
     if missing:
         raise ReasoningError(f"catalog does not cover program rules: {sorted(missing)}")
     instant = TemporalInstant(scope.valid_time_us)
-    with graph.temporal.open_read_view(graph, manifest=graph.manifest, database_id=graph.database_id, valid_time=instant) as view:
+    view_kwargs: dict[str, object] = {}
+    if not scope.selection.horizon_policy.is_empty:
+        view_kwargs["horizon_policy"] = scope.selection.horizon_policy
+    with graph.temporal.open_read_view(graph, manifest=graph.manifest, database_id=graph.database_id, valid_time=instant, **view_kwargs) as view:
         database_id = view.provenance.database_id
         horizon = view.provenance.commit_horizon
     seen = _full_scan(graph, scope, horizon, max_versions=max_versions, cancel=cancel)
@@ -262,7 +269,10 @@ def advance_session(graph: GraphDB, session: ReasoningSession, *, limits: Reason
             raise ReasoningError(f"{name} must be a positive integer")
     scope = session.scope
     instant = TemporalInstant(scope.valid_time_us)
-    with graph.temporal.open_read_view(graph, manifest=graph.manifest, database_id=graph.database_id, valid_time=instant) as view:
+    view_kwargs: dict[str, object] = {}
+    if not scope.selection.horizon_policy.is_empty:
+        view_kwargs["horizon_policy"] = scope.selection.horizon_policy
+    with graph.temporal.open_read_view(graph, manifest=graph.manifest, database_id=graph.database_id, valid_time=instant, **view_kwargs) as view:
         if view.provenance.database_id != session.database_id:
             raise ReasoningError("session belongs to a different database")
         current = view.provenance.commit_horizon

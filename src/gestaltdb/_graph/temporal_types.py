@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Callable, Iterable, Literal, Mapping, Protocol, Sequence, TypeAlias, TypedDict, TypeVar
 
+from ..horizons import HorizonValue
 from ..temporal import TemporalInput, TemporalInstant, TemporalInterval
 from ..ingestion import IndexMaintenanceMode
 from ..versioning import (
@@ -33,7 +34,7 @@ CommitCache: TypeAlias = "dict[tuple[int, int, bool], tuple[KVStore, bytes, tupl
 RetractionIdentity: TypeAlias = tuple[EntityKind, str]
 ExactEntry: TypeAlias = tuple[str, list[bytes], bytes]
 RangeEntry: TypeAlias = tuple[str, list[bytes], bytes, bytes]
-PreparedWrite: TypeAlias = tuple[EntityKind, str, str, TemporalInterval, VersionOperation, str | None, str | None, bytes]
+PreparedWrite: TypeAlias = tuple[EntityKind, str, str, TemporalInterval, VersionOperation, str | None, str | None, Mapping[str, HorizonValue], bytes]
 
 
 class VersionFields(TypedDict):
@@ -47,6 +48,7 @@ class VersionFields(TypedDict):
     payload_hash: str
     supersedes_version_id: str | None
     reason: str | None
+    horizons: Mapping[str, HorizonValue]
 
 
 class IndexState(TypedDict):

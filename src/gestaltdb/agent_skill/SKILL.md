@@ -53,7 +53,7 @@ from gestaltdb.kvstores import LevelDBStore
 from gestaltdb.serializers import JSONSerializer, PickleSerializer
 ```
 
-The package root intentionally does not export `GraphDB`, `Node`, `Edge`, storage backends, or serializers. The root does export selected ingestion, epistemic, Cypher result, and sampling helpers such as `ClaimStatus`, `IndexMaintenanceMode`, `QueryResult`, `SamplingHop`, and `SamplingPattern`.
+The package root intentionally does not export `GraphDB`, `Node`, `Edge`, storage backends, or serializers. The root does export selected ingestion, epistemic, temporal horizon, Cypher result, and sampling helpers such as `ClaimStatus`, `HorizonBound`, `HorizonPolicy`, `IndexMaintenanceMode`, `QueryResult`, `SamplingHop`, and `SamplingPattern`.
 
 ## Core Usage Rules
 
@@ -71,7 +71,7 @@ The package root intentionally does not export `GraphDB`, `Node`, `Edge`, storag
 - Use reusable `SamplerSnapshot`/`SamplerEngine` arrays for repeated ML batches; RAM/memmap sampling avoids repeated KV reads and graph-object deserialization.
 - Filter the sampled property graph with build-time `node_filter`/`edge_filter`; filtering seeds alone does not constrain every hop. Callbacks scan source records, while runtime sampling uses relation/direction/temporal policies.
 - Import visualization helpers from `gestaltdb.viz.api`. `VizOptions` configures labels, attribute styling, and caps; `VizFigure.save()` writes offline HTML, while `as_svg()` / `save_svg()` generate dependency-free static SVG. Browser PNG and view-state exports are local; static Python SVG does not capture iframe state.
-- Use `assert_claim` for sourced positive/negative propositions and `claim_status` for open-world four-valued evaluation at valid/system time.
+- Use `assert_claim` for sourced positive/negative propositions and `claim_status` for open-world four-valued evaluation at valid/system time. Pass optional `horizons={...}` or `knowledge_time=...` on versioned node/edge/claim writes and `horizon_policy=` / `knowledge_horizon=` on as-of reads, `open_read_view`, `ClaimSelection`, `graph.rules`, and modal evaluation for indexed domain clocks (e.g., discourse/observation horizons decoupled from `commit_id`).
 - Use `graph.rules.create_rule` and bounded `graph.rules.run(as_of=...)` for positive Horn inference over entity claims; use `graph.rules.maintain` after premise/rule changes and `graph.rules.explain` for bounded historical derivation graphs.
 - Use `assert_world_accessibility` plus bounded `entails` for temporal `BELIEVES`, `KNOWS`, `POSSIBLE`, and `NECESSARY` evaluation. Belief, knowledge, and generic modal accessibility are separate frames.
 - Treat `TimeIndexedEdge` as deprecated legacy data. Back up and stop writers before `migrate_time_indexed_edges`; validate before deleting legacy records.

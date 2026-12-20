@@ -99,7 +99,10 @@ or ``through_commit=...`` for an exact prefix; do not supply both. Calls through
 the view use this horizon even when newer commits become visible.
 
 ``ReadViewProvenance`` binds database UUID, backend/serializer identity, visible
-commit markers/digest and default valid instant. Snapshot source verification
+commit markers/digest, default valid instant, and any pinned ``horizon_policy``
+(including ``knowledge_horizon``; omitted from the provenance payload when empty
+so existing tokens stay unchanged). See :ref:`temporal-horizons-reference` for
+named ordered clocks and out-of-order backfills. Snapshot source verification
 checks that binding, not merely a matching database path. Close borrowed scopes
 before closing the owning graph; do not use a view after its context exits.
 

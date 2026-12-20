@@ -13,6 +13,7 @@ import builtins
 from typing import Iterable, Iterator, Literal, cast, overload
 
 from ..epistemic import Claim, ClaimObjectKind, ClaimPolarity, ClaimStatus, claim_statement_id
+from ..horizons import EMPTY_HORIZON_POLICY, HorizonInput, HorizonPolicy, resolve_horizon_policy
 from ..temporal import TemporalInstant
 from ..versioning import (
     ClaimVersion,
@@ -42,8 +43,43 @@ from .temporal_types import Hydrator, LiveStore, PointInput, VersionT
 _UNSET = object()
 
 
-def interval_locators(reader: TemporalReader, index_name: str, parts: list[bytes], instant: TemporalInstant) -> tuple[bytes, ...]:
+def _horizon_allowed_locators(reader: TemporalReader, policy: HorizonPolicy) -> set[bytes] | None:
+    """Return indexed locators matching all bounded axes when ``missing='exclude'``."""
+    if not policy.bounds or policy.missing != "exclude":
+        return None
+    generation = _temporal_indexes.index_state_generation(reader.store, reader.state_key)
+    horizon_index = _temporal_indexes.index_name(_temporal_indexes.HORIZON_INDEX, generation)
+    allowed: set[bytes] | None = None
+    for axis, bound in policy.bounds:
+        start_b, end_b, inc_start, inc_end = bound.scan_range()
+        axis_locators = set(reader.store.iter_range_index(
+            horizon_index,
+            [axis.encode("utf-8")],
+            start_b,
+            end_b,
+            inc_start,
+            inc_end,
+        ))
+        if allowed is None:
+            allowed = axis_locators
+        else:
+            allowed.intersection_update(axis_locators)
+        if not allowed:
+            return set()
+    return allowed
+
+
+def interval_locators(
+    reader: TemporalReader,
+    index_name: str,
+    parts: list[bytes],
+    instant: TemporalInstant,
+    *,
+    allowed_locators: set[bytes] | None = None,
+) -> tuple[bytes, ...]:
     """Return index locators started but not yet ended at an instant."""
+    if allowed_locators is not None and not allowed_locators:
+        return ()
     generation = _temporal_indexes.index_state_generation(reader.store, reader.state_key)
     encoded = temporal_instant_index_value(instant)
     started = set(reader.store.iter_range_index(
@@ -56,6 +92,10 @@ def interval_locators(reader: TemporalReader, index_name: str, parts: list[bytes
     ))
     if not started:
         return ()
+    if allowed_locators is not None:
+        started.intersection_update(allowed_locators)
+        if not started:
+            return ()
     unexpired = set(reader.store.iter_range_index(
         _temporal_indexes.index_name(_temporal_indexes.VALID_END_INDEX, generation),
         [index_name.encode("ascii"), *parts],
@@ -67,15 +107,17 @@ def interval_locators(reader: TemporalReader, index_name: str, parts: list[bytes
     return tuple(sorted(started.intersection(unexpired)))
 
 @overload
-def entity_as_of(reader: TemporalReader, kind: Literal["node"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> NodeVersion | None: ...
+def entity_as_of(reader: TemporalReader, kind: Literal["node"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None, horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None, _allowed_locators: set[bytes] | None = None) -> NodeVersion | None: ...
 @overload
-def entity_as_of(reader: TemporalReader, kind: Literal["edge"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> EdgeVersion | None: ...
+def entity_as_of(reader: TemporalReader, kind: Literal["edge"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None, horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None, _allowed_locators: set[bytes] | None = None) -> EdgeVersion | None: ...
 @overload
-def entity_as_of(reader: TemporalReader, kind: Literal["claim"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> ClaimVersion | None: ...
+def entity_as_of(reader: TemporalReader, kind: Literal["claim"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None, horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None, _allowed_locators: set[bytes] | None = None) -> ClaimVersion | None: ...
 @overload
-def entity_as_of(reader: TemporalReader, kind: str, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> TemporalVersion | None: ...
+def entity_as_of(reader: TemporalReader, kind: str, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None, horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None, _allowed_locators: set[bytes] | None = None) -> TemporalVersion | None: ...
 def entity_as_of(reader: TemporalReader, kind: str, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None,
-                 through_commit: int | None = None, hydrate: Hydrator | None = None) -> TemporalVersion | None:
+                 through_commit: int | None = None, hydrate: Hydrator | None = None,
+                 horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None,
+                 _allowed_locators: set[bytes] | None = None) -> TemporalVersion | None:
     """Resolve one logical node/edge/claim version at a valid time.
 
     ``hydrate`` decodes one locator; callers pass the facade hook so
@@ -84,51 +126,78 @@ def entity_as_of(reader: TemporalReader, kind: str, logical_id: str, *, valid_ti
     hydrate = hydrate or reader.get_version_at
     logical_id = normalize_logical_id(logical_id)
     instant = normalize_temporal_instant(valid_time)
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
     _temporal_indexes.ensure_temporal_indexes(
-        reader.store, reader.state_key, reader.stale_key, horizon)
+        reader.store, reader.state_key, reader.stale_key, horizon,
+        require_horizons=bool(policy.bounds),
+    )
+    allowed = _horizon_allowed_locators(reader, policy) if _allowed_locators is None else _allowed_locators
     kind_bytes = {"node": b"n", "edge": b"e", "claim": b"c"}[kind]
-    locators = interval_locators(reader, 
+    locators = interval_locators(reader,
         _temporal_indexes.LOGICAL_VALID_INDEX,
         [kind_bytes, logical_id.encode("utf-8")],
         instant,
+        allowed_locators=allowed,
     )
     winner: TemporalVersion | None = None
+    winner_key: tuple[object, ...] | None = None
     for locator in locators:
         version = hydrate(locator)
-        if version is not None and version.commit_id <= horizon and version.valid.contains(instant):
-            if winner is None or (version.commit_id, version.commit_ordinal) > (winner.commit_id, winner.commit_ordinal):
+        if (
+            version is not None
+            and version.commit_id <= horizon
+            and version.valid.contains(instant)
+            and policy.matches(version.horizons)
+        ):
+            candidate_key = policy.winner_key(
+                version.horizons, version.commit_id, version.commit_ordinal
+            )
+            if winner_key is None or candidate_key > winner_key:
                 winner = version
+                winner_key = candidate_key
     if winner is None or winner.operation is VersionOperation.RETRACT:
         return None
     return winner
 
 def iter_nodes_as_of(reader: TemporalReader, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None,
-                       hydrate: Hydrator | None = None) -> Iterator[NodeVersion]:
+                       hydrate: Hydrator | None = None, horizon_policy: HorizonPolicy | None = None,
+                       knowledge_horizon: HorizonInput | None = None) -> Iterator[NodeVersion]:
     """Iterate node versions visible at one valid and system-time point."""
     hydrate = hydrate or reader.get_version_at
     instant = normalize_temporal_instant(valid_time)
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
     _temporal_indexes.ensure_temporal_indexes(
-        reader.store, reader.state_key, reader.stale_key, horizon)
+        reader.store, reader.state_key, reader.stale_key, horizon,
+        require_horizons=bool(policy.bounds),
+    )
+    allowed = _horizon_allowed_locators(reader, policy)
     logical_ids = set()
-    for locator in interval_locators(reader, 
-        _temporal_indexes.NODE_CATALOG_INDEX, [b"nodes"], instant
+    for locator in interval_locators(reader,
+        _temporal_indexes.NODE_CATALOG_INDEX, [b"nodes"], instant,
+        allowed_locators=allowed,
     ):
         candidate = hydrate(locator)
-        if isinstance(candidate, NodeVersion) and candidate.commit_id <= horizon:
+        if (
+            isinstance(candidate, NodeVersion)
+            and candidate.commit_id <= horizon
+            and policy.matches(candidate.horizons)
+        ):
             logical_ids.add(candidate.logical_id)
     for logical_id in sorted(logical_ids):
-        version = entity_as_of(reader, 
+        version = entity_as_of(reader,
             "node", logical_id, valid_time=instant, through_commit=horizon,
-            hydrate=hydrate,
+            hydrate=hydrate, horizon_policy=policy, _allowed_locators=allowed,
         )
         if version is not None:
             yield version
 
 def iter_edges_as_of(reader: TemporalReader, *, edge_type: str | None = None, direction: str = "out", source: str | None = None,
                      target: str | None = None, valid_time: PointInput, system_time: PointInput | None = None,
-                     through_commit: int | None = None, hydrate: Hydrator | None = None) -> Iterator[EdgeVersion]:
+                     through_commit: int | None = None, hydrate: Hydrator | None = None,
+                     horizon_policy: HorizonPolicy | None = None,
+                     knowledge_horizon: HorizonInput | None = None) -> Iterator[EdgeVersion]:
     """Iterate endpoint edges visible at valid time and a system horizon."""
     hydrate = hydrate or reader.get_version_at
     if direction not in {"out", "in"}:
@@ -139,9 +208,13 @@ def iter_edges_as_of(reader: TemporalReader, *, edge_type: str | None = None, di
         raise ValueError("incoming traversal requires target and rejects source")
     if edge_type is not None and (not isinstance(edge_type, str) or not edge_type):
         raise ValueError("edge_type must be a non-empty string or None")
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
     _temporal_indexes.ensure_temporal_indexes(
-        reader.store, reader.state_key, reader.stale_key, horizon)
+        reader.store, reader.state_key, reader.stale_key, horizon,
+        require_horizons=bool(policy.bounds),
+    )
+    allowed = _horizon_allowed_locators(reader, policy)
     node_id = source if direction == "out" else target
     if edge_type is None:
         index_name = (
@@ -154,16 +227,20 @@ def iter_edges_as_of(reader: TemporalReader, *, edge_type: str | None = None, di
         index_name = _temporal_indexes.EDGE_OUT_INDEX if direction == "out" else _temporal_indexes.EDGE_IN_INDEX
         parts = [str(node_id).encode("utf-8"), edge_type.encode("utf-8")]
     instant = normalize_temporal_instant(valid_time)
-    locators = interval_locators(reader, index_name, parts, instant)
+    locators = interval_locators(reader, index_name, parts, instant, allowed_locators=allowed)
     logical_ids = set()
     for locator in locators:
         candidate = hydrate(locator)
-        if candidate is not None and candidate.commit_id <= horizon:
+        if (
+            candidate is not None
+            and candidate.commit_id <= horizon
+            and policy.matches(candidate.horizons)
+        ):
             logical_ids.add(candidate.logical_id)
     for logical_id in sorted(logical_ids):
-        version = entity_as_of(reader, 
+        version = entity_as_of(reader,
             "edge", logical_id, valid_time=valid_time, through_commit=horizon,
-            hydrate=hydrate,
+            hydrate=hydrate, horizon_policy=policy, _allowed_locators=allowed,
         )
         if version is None or (
             edge_type is not None and cast(Edge, version.edge).properties.get("type") != edge_type
@@ -190,6 +267,8 @@ def iter_claims_as_of(
     polarity: ClaimPolarity | str | None = None,
     system_time: PointInput | None = None,
     through_commit: int | None = None,
+    horizon_policy: HorizonPolicy | None = None,
+    knowledge_horizon: HorizonInput | None = None,
     live_store: LiveStore | None = None,
 ) -> Iterator[ClaimVersion]:
     """Iterate visible claims matching indexed epistemic dimensions.
@@ -205,11 +284,15 @@ def iter_claims_as_of(
     read_store = reader.store
     live = live_store or (lambda: reader.store)
     instant = normalize_temporal_instant(valid_time)
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     horizon = reader.system_horizon(
         system_time=system_time, through_commit=through_commit
     )
     _temporal_indexes.ensure_temporal_indexes(
-        reader.store, reader.state_key, reader.stale_key, horizon)
+        reader.store, reader.state_key, reader.stale_key, horizon,
+        require_horizons=bool(policy.bounds),
+    )
+    allowed = _horizon_allowed_locators(reader, policy)
     if statement_id is not None:
         digest = statement_id.removeprefix("statement:") if isinstance(statement_id, str) else ""
         if (
@@ -290,8 +373,14 @@ def iter_claims_as_of(
     if horizon:
         admit_commit(horizon)
     logical_ids = set()
-    for candidate in read_locators(interval_locators(reader, index_name, parts, instant)):
-        if isinstance(candidate, ClaimVersion) and candidate.commit_id <= horizon:
+    for candidate in read_locators(interval_locators(
+        reader, index_name, parts, instant, allowed_locators=allowed
+    )):
+        if (
+            isinstance(candidate, ClaimVersion)
+            and candidate.commit_id <= horizon
+            and policy.matches(candidate.horizons)
+        ):
             logical_ids.add(candidate.logical_id)
 
     # Resolve every candidate identity against its complete logical history,
@@ -300,19 +389,34 @@ def iter_claims_as_of(
     # latest system horizon for each logical ID.
     def logical_locators() -> Iterator[bytes]:
         for claim_id in sorted(logical_ids):
-            yield from interval_locators(reader, 
-                _temporal_indexes.LOGICAL_VALID_INDEX, [b"c", claim_id.encode("utf-8")], instant
+            yield from interval_locators(
+                reader,
+                _temporal_indexes.LOGICAL_VALID_INDEX,
+                [b"c", claim_id.encode("utf-8")],
+                instant,
+                allowed_locators=allowed,
             )
 
-    winners: dict[str, ClaimVersion] = {}
+    winners: dict[str, tuple[tuple[builtins.object, ...], ClaimVersion]] = {}
     for candidate_version in read_locators(logical_locators()):
-        if (isinstance(candidate_version, ClaimVersion) and candidate_version.logical_id in logical_ids
-                and candidate_version.commit_id <= horizon and candidate_version.valid.contains(instant)):
+        if (
+            isinstance(candidate_version, ClaimVersion)
+            and candidate_version.logical_id in logical_ids
+            and candidate_version.commit_id <= horizon
+            and candidate_version.valid.contains(instant)
+            and policy.matches(candidate_version.horizons)
+        ):
+            candidate_key = policy.winner_key(
+                candidate_version.horizons,
+                candidate_version.commit_id,
+                candidate_version.commit_ordinal,
+            )
             previous = winners.get(candidate_version.logical_id)
-            if previous is None or (candidate_version.commit_id, candidate_version.commit_ordinal) > (previous.commit_id, previous.commit_ordinal):
-                winners[candidate_version.logical_id] = candidate_version
+            if previous is None or candidate_key > previous[0]:
+                winners[candidate_version.logical_id] = (candidate_key, candidate_version)
     for claim_id in sorted(logical_ids):
-        version = winners.get(claim_id)
+        entry = winners.get(claim_id)
+        version = None if entry is None else entry[1]
         if version is None or version.operation is VersionOperation.RETRACT or version.claim is None:
             continue
         claim = version.claim
@@ -357,11 +461,13 @@ def claim_status(
     world: str | None = None,
     system_time: PointInput | None = None,
     through_commit: int | None = None,
+    horizon_policy: HorizonPolicy | None = None,
+    knowledge_horizon: HorizonInput | None = None,
 ) -> ClaimStatus:
     """Return supported/refuted/both/unknown under open-world semantics."""
     polarities = {
         cast(Claim, version.claim).polarity
-        for version in iter_claims_as_of(reader, 
+        for version in iter_claims_as_of(reader,
             valid_time=valid_time,
             statement_id=claim_statement_id(
                 subject, predicate, object, object_kind=object_kind
@@ -371,6 +477,8 @@ def claim_status(
             world=world,
             system_time=system_time,
             through_commit=through_commit,
+            horizon_policy=horizon_policy,
+            knowledge_horizon=knowledge_horizon,
         )
     }
     if polarities == {ClaimPolarity.POSITIVE, ClaimPolarity.NEGATIVE}:
@@ -385,12 +493,25 @@ def claim_status(
 
 # -- version history iteration ------------------------------------------
 
-def _iter_versions_by_logical_id(reader: TemporalReader, kind: type[VersionT], kind_byte: bytes, logical_id: str, *,
-                                 system_time: PointInput | None = None, through_commit: int | None = None) -> Iterator[VersionT]:
+def _iter_versions_by_logical_id(
+    reader: TemporalReader,
+    kind: type[VersionT],
+    kind_byte: bytes,
+    logical_id: str,
+    *,
+    system_time: PointInput | None = None,
+    through_commit: int | None = None,
+    policy: HorizonPolicy = EMPTY_HORIZON_POLICY,
+) -> Iterator[VersionT]:
     logical_id = normalize_logical_id(logical_id)
     horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
     _temporal_indexes.ensure_temporal_indexes(
-        reader.store, reader.state_key, reader.stale_key, horizon)
+        reader.store, reader.state_key, reader.stale_key, horizon,
+        require_horizons=bool(policy.bounds),
+    )
+    allowed = _horizon_allowed_locators(reader, policy)
+    if allowed is not None and not allowed:
+        return
     end = temporal_locator(horizon, (1 << 32) - 1)
     for locator in reader.store.iter_range_index(
         _temporal_indexes.index_name(
@@ -403,48 +524,114 @@ def _iter_versions_by_logical_id(reader: TemporalReader, kind: type[VersionT], k
         True,
         True,
     ):
+        if allowed is not None and locator not in allowed:
+            continue
         version = reader.get_version_at(locator)
-        if isinstance(version, kind):
+        if isinstance(version, kind) and policy.matches(version.horizons):
             yield version
 
-def iter_node_versions(reader: TemporalReader, logical_id: str | None = None, *, system_time: PointInput | None = None,
-                       through_commit: int | None = None) -> Iterator[NodeVersion]:
+
+def _iter_all_versions(
+    reader: TemporalReader,
+    kind: type[VersionT],
+    *,
+    system_time: PointInput | None = None,
+    through_commit: int | None = None,
+    policy: HorizonPolicy = EMPTY_HORIZON_POLICY,
+) -> Iterator[VersionT]:
+    horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
+    if policy.bounds and policy.missing == "exclude":
+        _temporal_indexes.ensure_temporal_indexes(
+            reader.store, reader.state_key, reader.stale_key, horizon,
+            require_horizons=True,
+        )
+        allowed = _horizon_allowed_locators(reader, policy)
+        if not allowed:
+            return
+        groups: dict[int, set[int]] = {}
+        for locator in allowed:
+            commit_id, ordinal = decode_temporal_locator(locator)
+            if commit_id <= horizon:
+                groups.setdefault(commit_id, set()).add(ordinal)
+        for commit_id, ordinals in sorted(groups.items()):
+            commit = reader.get_commit(commit_id)
+            if commit is None:
+                continue
+            for ordinal in sorted(ordinals):
+                if ordinal >= len(commit.versions):
+                    raise TemporalCorruptionError("temporal index locator ordinal is out of range")
+                version = commit.versions[ordinal]
+                if isinstance(version, kind) and policy.matches(version.horizons):
+                    yield version
+        return
+    for commit in reader.iter_commits(through_commit=horizon):
+        for version in commit.versions:
+            if isinstance(version, kind) and policy.matches(version.horizons):
+                yield version
+
+
+def iter_node_versions(
+    reader: TemporalReader,
+    logical_id: str | None = None,
+    *,
+    system_time: PointInput | None = None,
+    through_commit: int | None = None,
+    horizon_policy: HorizonPolicy | None = None,
+    knowledge_horizon: HorizonInput | None = None,
+) -> Iterator[NodeVersion]:
     """Iterate node versions, using the logical-history index when filtered."""
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     if logical_id is None:
-        horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
-        for commit in reader.iter_commits(through_commit=horizon):
-            for version in commit.versions:
-                if isinstance(version, NodeVersion):
-                    yield version
+        yield from _iter_all_versions(
+            reader, NodeVersion, system_time=system_time,
+            through_commit=through_commit, policy=policy,
+        )
         return
-    yield from _iter_versions_by_logical_id(reader, 
-        NodeVersion, b"n", logical_id, system_time=system_time,
-        through_commit=through_commit)
+    yield from _iter_versions_by_logical_id(
+        reader, NodeVersion, b"n", logical_id, system_time=system_time,
+        through_commit=through_commit, policy=policy,
+    )
 
-def iter_edge_versions(reader: TemporalReader, logical_id: str | None = None, *, system_time: PointInput | None = None,
-                       through_commit: int | None = None) -> Iterator[EdgeVersion]:
+def iter_edge_versions(
+    reader: TemporalReader,
+    logical_id: str | None = None,
+    *,
+    system_time: PointInput | None = None,
+    through_commit: int | None = None,
+    horizon_policy: HorizonPolicy | None = None,
+    knowledge_horizon: HorizonInput | None = None,
+) -> Iterator[EdgeVersion]:
     """Iterate edge versions, using the logical-history index when filtered."""
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     if logical_id is None:
-        horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
-        for commit in reader.iter_commits(through_commit=horizon):
-            for version in commit.versions:
-                if isinstance(version, EdgeVersion):
-                    yield version
+        yield from _iter_all_versions(
+            reader, EdgeVersion, system_time=system_time,
+            through_commit=through_commit, policy=policy,
+        )
         return
-    yield from _iter_versions_by_logical_id(reader, 
-        EdgeVersion, b"e", logical_id, system_time=system_time,
-        through_commit=through_commit)
+    yield from _iter_versions_by_logical_id(
+        reader, EdgeVersion, b"e", logical_id, system_time=system_time,
+        through_commit=through_commit, policy=policy,
+    )
 
-def iter_claim_versions(reader: TemporalReader, claim_id: str | None = None, *, system_time: PointInput | None = None,
-                        through_commit: int | None = None) -> Iterator[ClaimVersion]:
+def iter_claim_versions(
+    reader: TemporalReader,
+    claim_id: str | None = None,
+    *,
+    system_time: PointInput | None = None,
+    through_commit: int | None = None,
+    horizon_policy: HorizonPolicy | None = None,
+    knowledge_horizon: HorizonInput | None = None,
+) -> Iterator[ClaimVersion]:
     """Iterate claim versions, optionally restricted to one deterministic claim ID."""
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     if claim_id is None:
-        horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
-        for commit in reader.iter_commits(through_commit=horizon):
-            for version in commit.versions:
-                if isinstance(version, ClaimVersion):
-                    yield version
+        yield from _iter_all_versions(
+            reader, ClaimVersion, system_time=system_time,
+            through_commit=through_commit, policy=policy,
+        )
         return
-    yield from _iter_versions_by_logical_id(reader, 
-        ClaimVersion, b"c", claim_id, system_time=system_time,
-        through_commit=through_commit)
+    yield from _iter_versions_by_logical_id(
+        reader, ClaimVersion, b"c", claim_id, system_time=system_time,
+        through_commit=through_commit, policy=policy,
+    )
