@@ -1,10 +1,9 @@
 # Generation admission contract — #248
 
-Status: original-acceptance reconciliation at integration `6b51545` (#361).
-#244, #245 and #246 are closed. Target: `feature/onto-dev-epic-2` only.
-The shared contract and existing consumer paths below are implemented. GitHub
-#248 closure still requires this reconciliation and final post-merge gates;
-this is not closure of roadmap #156 or a universal legacy-API guarantee.
+**Current disposition:** [#248](https://github.com/mylonasc/gestaltdb/issues/248)
+is closed. See the [generation identity guide](../../docs/reasoning-generation-identity.rst)
+for current contracts. The notes below record the original acceptance review
+at `6b51545` (#361); the `feature/onto-dev-epic-2` integration target is historical.
 
 ## Identity and authority
 

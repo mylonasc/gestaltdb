@@ -3,8 +3,9 @@
 Status: repeated measurement slices plus explicit full-record native claim
 admission and authenticated historical locator admission delivered; #194 is
 closed after closure reconciliation (2026-12-08) with native adoption deferred.
-Target: `feature/onto-dev-epic-2`. This scope is the original measurement
-checkbox, not a takeover of the already merged native-decoding implementation.
+See the [extraction guide](../../docs/reasoning-extraction.rst) for current usage.
+The branch `feature/onto-dev-epic-2` was the original measurement target, not
+an active integration instruction. The reports below retain their original scope.
 
 ## Experiment matrix
 
@@ -79,7 +80,7 @@ dirty status, harness hashes and every case configuration are retained.
 ### Reproduction
 
 ```sh
-# Install selected optional backends and pyrex-rocksdb>=0.5.0 for native scans.
+# Historical run: use the source revision and runtimes recorded with the report below.
 python -m benchmarks.reasoning_matrix --sizes 1000 10000 100000 \
   --backends lmdb pyrex --repeats 3 --output /tmp/opencode/onto-194-ladder.json
 python -m benchmarks.reasoning_matrix --sizes 10000 --backends lmdb pyrex \
@@ -93,12 +94,12 @@ python -m benchmarks.reasoning_matrix --sizes 1000 10000 100000 \
 Subsequently delivered via #366: explicit authenticated full-record native claim
 admission with complete raw coverage and canonical historical point conformance.
 Its actual pipeline measurements and grouped-read correction are recorded below.
-Still open: native claim-index locator admission,
+At that stage the slice had not covered native claim-index locator admission,
 variable entity-ID lengths with explicit oversize rejection measurements,
 recursive demand/frontier workloads, support discovery/publication accounting,
-transactional PyRex native capability expansion, and privileged OS-cold testing
-(not required or attempted). This benchmark slice does not close those items or
-change the release-readiness defer decisions.
+transactional PyRex native capability expansion, or privileged OS-cold testing
+(not required or attempted). The later locator admission and measurement decision
+are not evidence that these other workloads were measured by this slice.
 
 ## Measured evidence — 2026-10-23
 

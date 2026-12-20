@@ -1,9 +1,16 @@
 # HSA-06 pilot: construction, paired evidence and explicit defer decision
 
-Parent #451; mandatory acceptance #454. Partial acceptance evidence, not roadmap
-closure, release authorization or automatic native adoption.
+**Current disposition:** [HSA-06 #454](https://github.com/mylonasc/gestaltdb/issues/454),
+[parent #451](https://github.com/mylonasc/gestaltdb/issues/451), and
+[native extraction #194](https://github.com/mylonasc/gestaltdb/issues/194) are
+closed. Ordinary extraction remains the default; automatic native adoption and
+the optional HSA-05 experiment remain deferred. See the
+[current capability register](../../EPIC_REASONING_ENGINE.md).
 
-## Production/source boundaries
+The sections below record evidence at the named revisions. They are not
+branch instructions, release authorization, or evidence for a published wheel.
+
+## Source boundaries at pilot time
 
 - #450 (actual-adapter benchmarks/HSA-01) and #461 (HSA-02) are merged to main
   `dcc90e2`. #459 was merged into its stacked base.
@@ -247,12 +254,11 @@ memory floors. No new derived format or write/rebuild amplification is justified
 by this evidence. Reopen only with a measured residual bottleneck and full
 construction/rebuild/index-byte/memory accounting.
 
-Keep the independently revertible shared-path improvements and explicit batching
-on hsa-dev for continued acceptance, not a blanket performance promotion. HSA-06
-remains open for final cross-consumer CI/rollout reconciliation. The 10K
-sparse variant stays explicitly scoped out per the disposition above; HSA-03's
-broader allocation review closed with #468. The parent is not closed by clearing
-only the construction blocker.
+At this pilot stage, the shared-path changes and explicit batching were kept on
+`hsa-dev` for cross-consumer acceptance rather than promoted as a general
+speedup. The 10K sparse variant was explicitly scoped out; HSA-03's broader
+allocation review closed with #468. The construction gate alone did not close
+the parent.
 
 ## Cross-consumer and tracking validation
 
@@ -276,21 +282,24 @@ The 15 new controller tests independently cover pair/method order, shared fixtur
 loaded-checkout attestations, conservative/noisy gates and incomplete failure
 reports. Earlier HSA-04 focused native matrix: 178 passed.
 
-Additional commands pass:
+Additional checks passed on the recorded source:
 
 ```bash
 uv run --extra lint ruff check .
 uv run --extra lint python scripts/check_typing.py
 uv run python scripts/check_code_quality.py
 uv run python .opencode/skills/gestaltdb-docs-maintainer/scripts/check_docs.py
-uv run --with openpyxl python planning/reasoning-engine/sync_tracker.py --check
 uv run python planning/reasoning-engine/check_roadmap.py
 uv run python planning/reasoning-engine/check_tracking.py --github
 ```
 
-The strict typing gate covers 31 modules. Live GitHub tracking matches the
-snapshot; the regenerated workbook preserves all 136 feature dispositions and
-original acceptance rows. `hsa-dev` has since forward-merged `main` (#470);
+The workbook also passed `sync_tracker.py --check` on that source. The script
+was removed by #555; use the update workflow in the current capability register
+rather than rerunning the old workbook command on `main`.
+
+The strict typing gate covered 31 modules at the time. Live GitHub tracking
+matched the snapshot; the regenerated workbook preserved all 136 feature
+dispositions and original acceptance rows. `hsa-dev` later merged `main` (#470);
 remaining hsa-dev-vs-published-wheel boundaries and the then-pending #194/#451
 work were reconciled rather than promoted to completed features; both issues
 are now closed with native adoption deferred.

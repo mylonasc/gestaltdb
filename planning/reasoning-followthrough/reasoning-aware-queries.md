@@ -1,6 +1,7 @@
 # Reasoning-aware graph queries (#395)
 
-Branch: `feature/395-reasoning-aware-queries`; PR target: `main`.
+Historical delivery record for #395. See the
+[inferred query guide](../../docs/reasoning-queries.rst) for current usage.
 
 ## Contract
 
