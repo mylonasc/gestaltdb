@@ -69,10 +69,10 @@ Probed capability matrix (``main`` storage backends):
    * - ``PyRexStore(transactional=True)`` with native scan entry points (audited 0.6.0)
      - ``pyrex-native-snapshot`` (raw default-family scan horizon)
      - index + bulk getters + raw ``scan_arrow``; not native claim-source admission
-   * - ``PyRexStore`` (default) + ``pyrex-rocksdb>=0.5.0``
+   * - ``PyRexStore`` (default), with native scan entry points
      - ``pyrex-native-snapshot``
      - index + bulk getters + ``scan_arrow``
-   * - ``PyRexStore`` (default) + older runtime
+   * - ``PyRexStore`` (default), without native scan entry points (historical)
      - ``pyrex-none``
      - index + bulk getters
 
@@ -83,11 +83,13 @@ Native snapshot capability describes raw scan lifetime/isolation, not independen
 authentication of GraphDB visibility, complete evidence or inference correctness.
 The separate :doc:`reasoning-native-claims` adapter still admits only plain PyRex.
 
-Native Arrow scans (``pyrex-rocksdb>=0.5.0``)
+Native Arrow scans
 --------------------------------------------------
 
-Plain nontransactional PyRex handles expose the following raw ``scan_arrow`` /
-snapshot contract from runtime 0.5.0 onward, subject to capability checks:
+Install ``gestaltdb[rocksdb,arrow]`` for a supported environment. The RocksDB
+extra requires ``pyrex-rocksdb>=0.7.1``. Version 0.5.0 marks the historical
+introduction of the plain-handle raw scan and snapshot entry points, not the
+current install floor. The installed handle must expose both:
 
 - ``db.scan_arrow(prefix=, start=, stop=, batch_size=, max_batch_bytes=,
   read_options=, snapshot=, allow_overflow=)`` streams single-consumer Arrow
@@ -111,8 +113,7 @@ single-use bounded iteration over caller-chosen key ranges with exact row
 accounting, snapshot validity checks before/during/after, owned-snapshot release
 on exhaustion, error or close, and ``ReasoningError`` wrapping (native type
 chained) so callers never import PyRex exception types. Detection is
-capability-based — ``PyRexStore.has_native_arrow_scan()`` plus a
-``pyrex-rocksdb>=0.5.0`` version gate — never a version assumption. Decoding raw
+capability-based: a runtime version alone cannot supply missing methods. Decoding raw
 KV pairs into facts, mapping predicates and authenticating graph visibility stay
 explicit caller/adapter work; this primitive removes Python row processing from
 KV extraction, not from payload decoding.
@@ -215,15 +216,18 @@ Measurements
 
 From a source checkout, compare the existing single-pass iterator with bounded
 batched extraction on LMDB and LevelDB, plus the raw Python-iterator vs native
-Arrow scan on a throwaway PyRex database (skipped without ``pyrex``/``pyarrow``)::
+Arrow scan on a throwaway PyRex database using current extras::
 
-   uv run --with lmdb --with plyvel --with 'pyrex-rocksdb==0.5.0' --with pyarrow python -m benchmarks.reasoning_extraction --rows 2000 --repeats 2 --output /tmp/opencode/reasoning-extraction.json
+   uv run --extra backends --extra arrow python -m benchmarks.reasoning_extraction --rows 2000 --repeats 2 --output /tmp/opencode/reasoning-extraction.json
 
 The runner asserts identical evidence sets, exact batch accounting, deterministic
 repeat passes and fail-closed row budgets, then records rows/s, batch/profile
 counters, capability records and full-worker RSS. The committed
-``benchmarks/results/reasoning-re05-extraction.json`` (clean source, Python 3.13,
-two repeats) reports about 629 vs 612 rows/s (single vs batched) on LMDB and
+``benchmarks/results/reasoning-re05-extraction.json`` records source
+``5c26d821c0c8207bd3494222c3eb9ced0f3112f3``, PyRex 0.5.0, Python 3.13 and two
+repeats. Reproduce the historical rates on that revision with the recorded
+runtimes; the command above compares methods on the current checkout. The
+report gives about 629 vs 612 rows/s (single vs batched) on LMDB and
 812 vs 772 rows/s on LevelDB, with eight 256-row batches and five verifications
 per pass; the native scan row shows warm Python-iterator vs native throughput on
 raw KV pairs at the same scale. Batching adds bounded memory and explicit

@@ -199,14 +199,15 @@ These results do not establish general native concurrent-source admission.
 Reproduction
 ---------------
 
-Install backend/Polars extras and ``pyrex-rocksdb>=0.5.0``. Reports contain exact
-versions and harness hashes. For example:
+These commands rerun the workloads on the current checkout. The backend extra
+requires ``pyrex-rocksdb>=0.7.1``. For historical reproduction, use the source
+revision, exact runtime versions, and harness identity from each report:
 
 .. code-block:: console
 
-   uv run --extra backends --extra polars --with 'pyrex-rocksdb>=0.5.0' python -m benchmarks.reasoning_frontier_pipeline --rows 100000 --shape selective --backend pyrex --methods frontier indexed-python indexed-scc polars-prototype native-decoded native-locator --repeats 3 --output /tmp/opencode/re342-selective.json
-   uv run --extra backends --extra polars --with 'pyrex-rocksdb>=0.5.0' python -m benchmarks.reasoning_frontier_pipeline --rows 100000 --shape sparse --backend pyrex --repeats 3 --output /tmp/opencode/re342-sparse.json
-   uv run --extra backends --extra polars --with 'pyrex-rocksdb>=0.5.0' python -m benchmarks.reasoning_frontier_pipeline --rows 1024 --shape dense --backend pyrex --methods frontier indexed-python indexed-scc polars-prototype native-decoded native-locator --repeats 3 --output /tmp/opencode/re342-dense.json
+   uv run --extra backends --extra polars python -m benchmarks.reasoning_frontier_pipeline --rows 100000 --shape selective --backend pyrex --methods frontier indexed-python indexed-scc polars-prototype native-decoded native-locator --repeats 3 --output /tmp/opencode/re342-selective.json
+   uv run --extra backends --extra polars python -m benchmarks.reasoning_frontier_pipeline --rows 100000 --shape sparse --backend pyrex --repeats 3 --output /tmp/opencode/re342-sparse.json
+   uv run --extra backends --extra polars python -m benchmarks.reasoning_frontier_pipeline --rows 1024 --shape dense --backend pyrex --methods frontier indexed-python indexed-scc polars-prototype native-decoded native-locator --repeats 3 --output /tmp/opencode/re342-dense.json
    uv run --extra backends --extra polars python -m benchmarks.reasoning_frontier_pipeline --rows 100000 --backend lmdb --repeats 3 --output /tmp/opencode/re342-lmdb.json
    uv run --extra backends --extra polars python -m benchmarks.reasoning_frontier_pipeline --rows 10000 --backend leveldb --methods frontier indexed-python --repeats 3 --output /tmp/opencode/re342-leveldb.json
    uv run --extra backends --extra polars python -m benchmarks.reasoning_frontier_pipeline --rows 1024 --backend lmdb --methods indexed-python indexed-scc --proofs --repeats 3 --output /tmp/opencode/re342-proofs.json
@@ -217,4 +218,4 @@ outside the checkout until collection is finished:
 
 .. code-block:: console
 
-   uv run --extra backends --extra polars --with 'pyrex-rocksdb>=0.5.0' python -m benchmarks.reasoning_frontier_pipeline --rows 100000 --shape sparse --backend pyrex --methods indexed-python polars-prototype --caches first warm --repeats 3 --timeout 600 --polars-max-intermediate-rows 1000000 --output /tmp/opencode/re255-pyrex-sparse.json
+   uv run --extra backends --extra polars python -m benchmarks.reasoning_frontier_pipeline --rows 100000 --shape sparse --backend pyrex --methods indexed-python polars-prototype --caches first warm --repeats 3 --timeout 600 --polars-max-intermediate-rows 1000000 --output /tmp/opencode/re255-pyrex-sparse.json

@@ -73,8 +73,10 @@ or publication and does not change the default evaluator.
 `ExtractionRequest` batches with exact version-ID evidence under the same pinned
 view, recording pushdown mode and verification counts; LevelDB snapshot requests
 fail closed. `gestaltdb.reasoning.adapters.native.NativeKeyScan` consumes audited
-`scan_arrow` streams on plain PyRex handles (`pyrex-rocksdb>=0.5.0`, version-gated)
-as copied raw batches; decoding and visibility mapping stay caller-owned.
+`scan_arrow` streams on capable plain PyRex handles as copied raw batches;
+decoding and visibility mapping stay caller-owned. Install
+`gestaltdb[rocksdb,arrow]` for a supported setup (`pyrex-rocksdb>=0.7.1`). Raw
+scan support is not authenticated claim admission.
 
 - `gestaltdb.ontology.adapters.rdf`: install `gestaltdb[rdf]`; pass an in-memory
   `RDFDocument` and absolute `ontology_id` to `import_rdf`. Imports resolve only

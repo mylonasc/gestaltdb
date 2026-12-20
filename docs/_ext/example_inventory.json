@@ -1,7 +1,6 @@
 {
   "schema_version": 1,
   "examples": [
-    {"path":"AGENTS.md","sha256":"89197b30fbd20346213b85d6479c1805cdc6207002ecf5bea7f2e49b5fbe176e","groups":[["compile",[0,1],[]]],"requires":"Import-map fragments, not complete application programs."},
     {"path":"EXAMPLES.md","sha256":"3ffd5c4693ac9c15ca6d7675df1e60266fdac0a192a115c2ea124c02f2f6471e","groups":[["execute",[0,25,28,29],[]],["execute",[1,2,4,5,6,7,8,10,24,26,30,31],["leveldb"]],["execute",[3],["lmdb","networkx"]],["execute",[11],["lmdb"]],["execute",[22],["arrow","leveldb"]],["execute",[23],["leveldb","polars"]],["compile",[9,12,13,14,15,16,17,18,19,20,21,27],[]]],"requires":"Requires an application-owned graph with the named records/mapping; these fragments are not continuations of a closed temporary graph."},
     {"path":"README.md","sha256":"61cd01741c23d3fb9d5c3a809615e581d78ceff314ab116327e189d88f756bbd","groups":[["execute",[0],["leveldb"]],["execute",[2],["lmdb"]],["execute",[3],["arrow","leveldb"]],["execute",[4],["leveldb","polars"]],["compile",[1],[]]],"requires":"Requires an application-owned graph with Protein score and edge confidence data; see data-access for a complete fixture."},
     {"path":"docs/claims-introduction.rst","sha256":"282cf99c37d742e07836dfc0f3827731b03e8f60ff178ed4ebc6338b0a387241","groups":[["variants",[0],["lmdb"]]]},

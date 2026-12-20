@@ -11,7 +11,7 @@ directed exploration, local saved views, and SVG/PNG downloads.
 
 The Python side uses only the standard library so library users never need
 a JavaScript toolchain at runtime.
-``VizFigure.as_svg()`` / ``save_svg()`` also render static circle/grid layouts
+``VizFigure.as_svg()`` / ``save_svg()`` also render static circle/grid/tree layouts
 or supplied coordinates, independently of notebook iframe state. Retrieve
 runnable installed-library examples with
 ``python -m gestaltdb.agent_docs get visualization --examples``.
