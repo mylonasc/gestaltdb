@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gestaltdb"
 version = "0.18.0"
-description = "A pure Python GraphDB for attributed graphs."
+description = "Python toolkit for embedded property graphs, Arrow/Polars ingestion, and array-native graph sampling."
 authors = [
     { name = "Mylonas Charilaos", email = "mylonas.charilaos@gmail.com" },
 ]

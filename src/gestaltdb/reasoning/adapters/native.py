@@ -1,11 +1,13 @@
 """Bounded native Arrow KV scans over PyRex handles; decoding stays caller-owned.
 
 This adapter consumes the validated ``scan_arrow``/``Snapshot`` entry points
-(pyrex-rocksdb>=0.5.0) and yields immutable raw ``(key, value)`` batches with
+and yields immutable raw ``(key, value)`` batches with
 exact row accounting. Payload bytes are copied out of Arrow buffers, so batches
 outlive scans, readers, snapshots and database handles. Nothing here decodes
 GestaltDB records, maps predicates, authenticates graph visibility or publishes
-derived data: those remain explicit adapter responsibilities.
+derived data: those remain explicit adapter responsibilities. Install
+``gestaltdb[rocksdb,arrow]`` (PyRex >=0.7.1); the raw-scan feature threshold
+of 0.5.0 is historical, not the supported dependency floor.
 """
 
 from __future__ import annotations
@@ -57,8 +59,9 @@ def require_native_scan(store: object):
     """Return the native database handle or fail closed with the reason.
 
     The store must expose ``has_native_arrow_scan()`` (preferred) or raw
-    ``scan_arrow``/``create_snapshot`` entry points, backed by
-    ``pyrex-rocksdb>=0.5.0``. No scan is created here.
+    ``scan_arrow``/``create_snapshot`` entry points. The installed handle
+    must expose the capability even on a supported runtime. No scan is
+    created here.
     """
     hook = getattr(store, "has_native_arrow_scan", None)
     supported = bool(hook() if callable(hook) else

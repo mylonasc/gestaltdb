@@ -27,11 +27,11 @@ Imported from package root or `gestaltdb.ingestion`:
 ## 3. Index Maintenance Modes (`IndexMaintenanceMode`)
 
 - `IndexMaintenanceMode.MAINTAIN`:
-  Updates secondary property indexes synchronously during insertion. Safest for immediate querying, but has write overhead.
+  Keeps configured secondary indexes ready during ingestion for immediate indexed reads.
 - `IndexMaintenanceMode.DEFER`:
-  Skips updating secondary property indexes during ingest. Useful for multi-stage bulk loads. You must call `graph.rebuild_deferred_indexes()` before querying.
+  Leaves secondary indexes stale. Call `graph.rebuild_deferred_indexes()` before index-backed reads. Known-ID reads use canonical records and do not need the rebuild.
 - `IndexMaintenanceMode.DEFER_REBUILD` (Default for high-level APIs):
-  Streams records with deferred index maintenance, then executes an optimized batch index rebuild immediately before returning. Recommended for most bulk loads.
+  Defers secondary index work during ingest and rebuilds before returning. Choose by when indexed reads must be ready; measure ingest plus rebuild, not just the write phase. See `docs/ingestion.rst`.
 
 ---
 
@@ -39,7 +39,7 @@ Imported from package root or `gestaltdb.ingestion`:
 
 - Node IDs, Edge IDs, and edge source/target values must be strings or bytes.
 - Columnar edge ingestion maintains **typed adjacency** (`A:<type>:<dir>:<id>`), but intentionally skips legacy untyped adjacency blobs for maximum throughput.
-- When ingesting with `PyRexStore`, ensure `transactional=False` so the native direct columnar batch writer is used.
+- The native PyRex columnar writer is available only for eligible plain (nontransactional) loads. Choose the mode by the required write guarantees; `native=True` requests a fast path but does not promise it for every input or codec.
 
 ---
 
