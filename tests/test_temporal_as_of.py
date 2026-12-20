@@ -154,7 +154,7 @@ def test_interval_end_index_filters_expired_versions_before_hydration(graph):
 def test_temporal_index_rebuild_atomically_swaps_and_compacts_generations(graph):
     graph.temporal.put_node_version(Node("alice"), valid=(0, None))
     first_state = json.loads(graph.store.metadata[b"temporal:indexes:v1:state"])
-    assert first_state["format_version"] == 5
+    assert first_state["format_version"] == 6
     assert first_state["active_generation"] == 1
 
     graph.temporal.rebuild_temporal_indexes()

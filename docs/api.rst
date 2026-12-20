@@ -55,6 +55,13 @@ Temporal Version History
    :members:
    :show-inheritance:
 
+Named Ordered Horizons
+----------------------
+
+.. automodule:: gestaltdb.horizons
+   :members:
+   :show-inheritance:
+
 Epistemic Claims
 ----------------
 
@@ -87,6 +94,13 @@ Modal Evaluation
 ----------------
 
 .. automodule:: gestaltdb.modal
+   :members:
+   :show-inheritance:
+
+Composed Pinned Reasoning
+-------------------------
+
+.. automodule:: gestaltdb.reasoning.adapters.composed
    :members:
    :show-inheritance:
 

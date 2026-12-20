@@ -7,7 +7,7 @@ the adapter never initializes database identity, repairs indexes or publishes.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 import hashlib
 import json
 from types import MappingProxyType
@@ -15,11 +15,19 @@ from typing import Callable, Iterator, Mapping, cast
 
 from ...epistemic import Claim, ClaimObjectKind, ClaimPolarity
 from ...graphdb import GraphDB, _DATABASE_ID_METADATA_KEY
+from ...horizons import (
+    EMPTY_HORIZON_POLICY,
+    HorizonInput,
+    HorizonPolicy,
+    intersect_horizon_policies,
+    resolve_horizon_policy,
+)
 from ...ontology.compiler import CompiledOntology
 from ...readview import GraphReadView, ProvenanceMismatchError, ReadViewProvenance
 from ...temporal import TemporalInstant
-from ...versioning import ClaimVersion, VersionOperation, normalize_version_id
+from ...versioning import ClaimVersion, TemporalVersionError, VersionOperation, normalize_version_id
 from ..engine import DatalogEngine
+from ..equality import CanonicalMapping
 from ..extraction import ExtractionRequest
 from ..model import EvaluationResult, Fact, ReasoningError, ReasoningLimitError, ReasoningLimits, _text
 from ..proofs import Explanation
@@ -55,16 +63,34 @@ class ClaimSelection:
     agents: tuple[str, ...] | None = None
     sources: tuple[str | None, ...] | None = None
     include_derived: bool = False
+    horizon_policy: HorizonPolicy = EMPTY_HORIZON_POLICY
+    knowledge_horizon: InitVar[HorizonInput | None] = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, knowledge_horizon: HorizonInput | None = None) -> None:
         object.__setattr__(self, "agents", _selection_values(self.agents, "agents"))
         object.__setattr__(self, "sources", _selection_values(self.sources, "sources", allow_none=True))
         if not isinstance(self.include_derived, bool):
             raise ReasoningError("include_derived must be a bool")
+        try:
+            policy = resolve_horizon_policy(
+                horizon_policy=self.horizon_policy,
+                knowledge_horizon=knowledge_horizon,
+            )
+        except TemporalVersionError as exc:
+            raise ReasoningError(str(exc)) from exc
+        object.__setattr__(self, "horizon_policy", policy)
 
     @property
     def policy_id(self) -> str:
-        return _digest(["gestaltdb-claim-selection-v1", self.agents, self.sources, self.include_derived])
+        if self.horizon_policy.is_empty:
+            return _digest(["gestaltdb-claim-selection-v1", self.agents, self.sources, self.include_derived])
+        return _digest([
+            "gestaltdb-claim-selection-v2",
+            self.agents,
+            self.sources,
+            self.include_derived,
+            self.horizon_policy.to_dict(),
+        ])
 
 
 @dataclass(frozen=True)
@@ -134,9 +160,10 @@ class ClaimSourceLimits:
             raise ReasoningError("max_scanned_claims must be a positive integer")
 
 
-def _context(provenance, world, revision, selection, mapping, extraction_request=None) -> InputContext:
-    payload = ["gestaltdb-claim-context-v1", provenance.token, world, revision,
-               selection.policy_id, mapping.mapping_id]
+def _context(provenance, world, revision, selection, mapping, extraction_request=None,
+             canonical_mapping: CanonicalMapping | None = None) -> InputContext:
+    payload: list[object] = ["gestaltdb-claim-context-v1", provenance.token, world, revision,
+                             selection.policy_id, mapping.mapping_id]
     if extraction_request is not None:
         if not isinstance(extraction_request, ExtractionRequest):
             raise ReasoningError("extraction_request must be an ExtractionRequest")
@@ -147,6 +174,11 @@ def _context(provenance, world, revision, selection, mapping, extraction_request
         if scope != [None, None, None]:
             payload[0] = "gestaltdb-claim-context-v2"
             payload.append(scope)
+    if canonical_mapping is not None:
+        if not isinstance(canonical_mapping, CanonicalMapping):
+            raise ReasoningError("canonical_mapping must be a CanonicalMapping")
+        payload[0] = "gestaltdb-claim-context-v3"
+        payload.append(canonical_mapping.digest)
     return InputContext(
         _digest(payload),
         world, revision, selection.policy_id, mapping.mapping_id,
@@ -175,15 +207,19 @@ class ClaimReasoningResult:
     mapping: ClaimMapping
     result: EvaluationResult
     extraction_request: ExtractionRequest | None = None
+    canonical_mapping: CanonicalMapping | None = None
 
     def __post_init__(self) -> None:
         if not (isinstance(self.context, InputContext) and isinstance(self.provenance, ReadViewProvenance)
                 and isinstance(self.compiled, CompiledOntology) and isinstance(self.selection, ClaimSelection)
                 and isinstance(self.mapping, ClaimMapping) and isinstance(self.result, EvaluationResult)):
             raise ReasoningError("invalid claim result context or value types")
+        if self.canonical_mapping is not None and not isinstance(self.canonical_mapping, CanonicalMapping):
+            raise ReasoningError("canonical_mapping must be a CanonicalMapping or None")
         provenance = ReadViewProvenance.from_dict(self.provenance.to_dict())
         if self.context != _context(provenance, self.context.world, self.compiled.revision_id,
-                                    self.selection, self.mapping, self.extraction_request):
+                                    self.selection, self.mapping, self.extraction_request,
+                                    self.canonical_mapping):
             raise ProvenanceMismatchError("result context/policy/ontology revision mismatch")
         if self.result.program_digest != self.compiled.program.digest:
             raise ProvenanceMismatchError("result program does not match the compiled ontology")
@@ -222,6 +258,7 @@ class PinnedClaimSource:
         self, view: GraphReadView, *, world: str, ontology_revision: str,
         selection: ClaimSelection, mapping: ClaimMapping,
         limits: ClaimSourceLimits = ClaimSourceLimits(),
+        canonical_mapping: CanonicalMapping | None = None,
     ) -> None:
         if type(view) is not GraphReadView:
             raise ReasoningError("view must be a temporal GraphReadView")
@@ -229,6 +266,8 @@ class PinnedClaimSource:
             raise ReasoningError("selection and mapping must be explicit claim policy values")
         if not isinstance(limits, ClaimSourceLimits):
             raise ReasoningError("source limits must be ClaimSourceLimits")
+        if canonical_mapping is not None and not isinstance(canonical_mapping, CanonicalMapping):
+            raise ReasoningError("canonical_mapping must be a CanonicalMapping or None")
         _text(world, "world")
         _text(ontology_revision, "ontology_revision")
         self._original = view
@@ -239,9 +278,18 @@ class PinnedClaimSource:
         self._time = TemporalInstant(self._provenance.valid_time_us)
         self._pinned = GraphReadView(self._graph, self._provenance)
         self._selection, self._mapping, self._limits = selection, mapping, limits
+        self._canonical_mapping = canonical_mapping
+        self._effective_horizon = intersect_horizon_policies(
+            self._provenance.horizon_policy,
+            selection.horizon_policy,
+            error_cls=ProvenanceMismatchError,
+        )
         self._agents = None if selection.agents is None else frozenset(selection.agents)
         self._sources = None if selection.sources is None else frozenset(selection.sources)
-        self._context = _context(self._provenance, world, ontology_revision, selection, mapping)
+        self._context = _context(
+            self._provenance, world, ontology_revision, selection, mapping,
+            canonical_mapping=canonical_mapping,
+        )
         self._closed = False
         self.verify_source()
 
@@ -286,9 +334,13 @@ class PinnedClaimSource:
 
         self.verify_source()
         instant = self._time if at is None else at
+        query_kwargs: dict[str, object] = {}
+        if not self._effective_horizon.is_empty:
+            query_kwargs["horizon_policy"] = self._effective_horizon
         iterator = iter(self._pinned.iter_claims_as_of(
             valid_time=instant, world=self.context.world,
             polarity=polarity, object_kind=ClaimObjectKind.ENTITY,
+            **query_kwargs,
         ))
         count = 0
         while True:
@@ -311,6 +363,7 @@ class PinnedClaimSource:
                     or not 0 < version.commit_id <= self._provenance.commit_horizon
                     or not version.valid.contains(instant) or version.logical_id != claim.claim_id
                     or version.operation not in (VersionOperation.ASSERT, VersionOperation.CORRECT)
+                    or not self._effective_horizon.matches(version.horizons)
                     or claim.world != self.context.world or claim.polarity is not polarity
                     or claim.object_kind is not ClaimObjectKind.ENTITY):
                 raise ProvenanceMismatchError("claim falls outside the pinned input context")
@@ -329,7 +382,12 @@ class PinnedClaimSource:
             derived = marker is not None and claim.provenance.get("derived_by") == marker
             if derived and not selection.include_derived:
                 continue
-            yield Evidence(self._mapping.map(Fact(claim.subject, claim.predicate, cast(str, claim.object))), version.version_id)
+            subject = claim.subject
+            obj = cast(str, claim.object)
+            if self._canonical_mapping is not None:
+                subject = self._canonical_mapping.representative(subject)
+                obj = self._canonical_mapping.representative(obj)
+            yield Evidence(self._mapping.map(Fact(subject, claim.predicate, obj)), version.version_id)
         self.verify_source()
 
     def evaluate(
@@ -343,4 +401,7 @@ class PinnedClaimSource:
                                          collect_proofs=collect_proofs, cancel=cancel)
         # Iteration verification alone does not cover mutations during inference.
         self.verify_source()
-        return ClaimReasoningResult(self.context, self._provenance, compiled, self._selection, self._mapping, result)
+        return ClaimReasoningResult(
+            self.context, self._provenance, compiled, self._selection, self._mapping, result,
+            canonical_mapping=self._canonical_mapping,
+        )

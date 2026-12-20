@@ -141,6 +141,7 @@ class TemporalClosure:
     program_digest: str | None = None
     conclusions: tuple[TemporalConclusion, ...] | None = None
     proofs_truncated: bool = False
+    equality_digest: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.segments, (tuple, list)) or not all(
@@ -159,6 +160,8 @@ class TemporalClosure:
             raise ReasoningError("proofs_truncated must be a bool")
         if self.program_digest is not None:
             _text(self.program_digest, "program_digest")
+        if self.equality_digest is not None:
+            _text(self.equality_digest, "equality_digest")
         explicit = self.conclusions is not None
         if explicit and (not isinstance(self.conclusions, (tuple, list)) or not all(
                 isinstance(item, TemporalConclusion) for item in self.conclusions)):
@@ -580,6 +583,10 @@ def evaluate_range(program: GenericProgram, facts: Iterable[TemporalFact], *,
                    limits: ReasoningLimits, max_segments: int = 10_000,
                    max_supports: int = 100_000, max_sweep_rows: int = 100_000,
                    max_sweep_events: int = 200_000, max_sweep_memberships: int = 1_000_000,
+                   canonical_mapping: CanonicalMapping | None = None,
+                   equality_scope: EqualityScope | None = None,
+                   equality_links: Iterable[object] = (),
+                   max_entities: int = 100_000,
                    cancel: Callable[[], bool] | None = None) -> TemporalClosure:
     """Evaluate every change segment; union per-segment closures with evidence.
 
@@ -629,6 +636,15 @@ def evaluate_range(program: GenericProgram, facts: Iterable[TemporalFact], *,
         raise ReasoningError("facts must be iterable") from exc
     if not all(isinstance(item, TemporalFact) for item in items):
         raise ReasoningError("facts must contain only TemporalFact values")
+    if canonical_mapping is not None and equality_scope is not None:
+        raise ReasoningError("provide either canonical_mapping or equality_scope, not both")
+    if canonical_mapping is not None and not isinstance(canonical_mapping, CanonicalMapping):
+        raise ReasoningError("canonical_mapping must be a CanonicalMapping or None")
+    if equality_scope is not None and not isinstance(equality_scope, EqualityScope):
+        raise ReasoningError("equality_scope must be an EqualityScope or None")
+    links_tuple = tuple(equality_links)
+    if links_tuple and equality_scope is None:
+        raise ReasoningError("equality_links requires an explicit equality_scope")
     scheduled = _scheduled_active(items, max_rows=max_sweep_rows, max_events=max_sweep_events,
                                   max_segments=max_segments, max_memberships=max_sweep_memberships,
                                   cancel=cancel)
@@ -639,10 +655,24 @@ def evaluate_range(program: GenericProgram, facts: Iterable[TemporalFact], *,
     seen: set[tuple] = set()
     work = [0]
     proofs_truncated = False
-    for segment, active in scheduled:
+    segment_equality_digests: list[str] = []
+    for position, (segment, active) in enumerate(scheduled):
         check_cancelled(cancel)
+        effective_active = active
+        if canonical_mapping is not None:
+            effective_active = list(canonical_mapping.rewrite(active))
+        elif equality_scope is not None:
+            seg_mapping = canonicalize(
+                active,
+                links_tuple,
+                scope=EqualityScope(f"{equality_scope.scope_id}@{position}"),
+                max_entities=max_entities,
+                cancel=cancel,
+            )
+            segment_equality_digests.append(seg_mapping.digest)
+            effective_active = list(seg_mapping.rewrite(active))
         new_conclusions, new_derivations, truncated = _segment_derivations(
-            program, active, segment, limits=limits, max_supports=max_supports,
+            program, effective_active, segment, limits=limits, max_supports=max_supports,
             work=work, cancel=cancel)
         proofs_truncated = proofs_truncated or truncated
         for conclusion in new_conclusions:
@@ -662,9 +692,22 @@ def evaluate_range(program: GenericProgram, facts: Iterable[TemporalFact], *,
                     raise ReasoningLimitError("range evaluation exceeded max_supports")
     if proofs_truncated:
         _warn_proofs_truncated()
+    equality_digest: str | None = None
+    if canonical_mapping is not None:
+        equality_digest = canonical_mapping.digest
+    elif equality_scope is not None:
+        import hashlib
+        import json
+
+        encoded = json.dumps(
+            ["gestaltdb-range-equality-v1", equality_scope.scope_id, segment_equality_digests],
+            ensure_ascii=True, separators=(",", ":"),
+        ).encode("utf-8")
+        equality_digest = "sha256:" + hashlib.sha256(encoded).hexdigest()
     return TemporalClosure(segments, tuple(items), tuple(derivations), program.digest,
                            conclusions=tuple(conclusions),
-                           proofs_truncated=proofs_truncated)
+                           proofs_truncated=proofs_truncated,
+                           equality_digest=equality_digest)
 
 
 def canonicalize_segments(active_per_segment: Iterable[Iterable[TypedFact]], links=(), *,

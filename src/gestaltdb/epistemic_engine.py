@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from .readview import GraphReadView
 
 from .epistemic import Claim, ClaimObjectKind, ClaimPolarity, ClaimStatus
+from .horizons import HorizonInput, HorizonPolicy
 from .modal import ACCESSIBILITY_PREDICATES, AccessibilityKind, ModalEntailmentResult
 from .ingestion import IndexMaintenanceMode
 from .temporal import TemporalIntervalInput
@@ -53,7 +54,9 @@ class EpistemicEngine:
                      source: str | None = None, confidence: float | None = None, world: str = "default",
                      provenance: Mapping[str, object] | None = None, object_kind: ClaimObjectKind | str | None = None, valid: TemporalIntervalInput | None = None,
                      valid_from: PointInput | None = None, valid_to: PointInput | None = None, version_id: str | None = None,
-                     metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> ClaimVersion:
+                     metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                     horizons: Mapping[str, HorizonInput] | None = None,
+                     knowledge_time: HorizonInput | None = None) -> ClaimVersion:
         """Append an immutable sourced assertion or denial.
 
         Examples:
@@ -81,12 +84,15 @@ class EpistemicEngine:
             provenance=provenance, object_kind=object_kind, valid=valid,
             valid_from=valid_from, valid_to=valid_to, version_id=version_id,
             metadata=metadata, index_mode=index_mode,
+            horizons=horizons, knowledge_time=knowledge_time,
         )
 
     def correct_claim(self, claim: Claim | str, *, supersedes_version_id: str,
                       confidence: object = _UNSET, provenance: object = _UNSET, valid: TemporalIntervalInput | None = None,
                       valid_from: PointInput | None = None, valid_to: PointInput | None = None, version_id: str | None = None,
-                      metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> ClaimVersion:
+                      metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                      horizons: Mapping[str, HorizonInput] | None = None,
+                      knowledge_time: HorizonInput | None = None) -> ClaimVersion:
         """Append corrected confidence/provenance for one claim identity."""
         return _entity_writes.correct_claim(
             self._temporal.reader(), self._temporal.commit_versions, claim,
@@ -94,24 +100,30 @@ class EpistemicEngine:
             confidence=confidence, provenance=provenance, valid=valid,
             valid_from=valid_from, valid_to=valid_to, version_id=version_id,
             metadata=metadata, index_mode=index_mode,
+            horizons=horizons, knowledge_time=knowledge_time,
         )
 
     def retract_claim(self, claim_id: str, *, valid: TemporalIntervalInput | None = None, valid_from: PointInput | None = None,
                       valid_to: PointInput | None = None, supersedes_version_id: str | None = None, reason: str | None = None,
-                      version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> ClaimVersion:
+                      version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                      horizons: Mapping[str, HorizonInput] | None = None,
+                      knowledge_time: HorizonInput | None = None) -> ClaimVersion:
         """Append a bitemporal retraction without deleting claim history."""
         return _entity_writes.retract_claim(
             self._temporal.commit_versions, claim_id, valid=valid,
             valid_from=valid_from, valid_to=valid_to,
             supersedes_version_id=supersedes_version_id, reason=reason,
             version_id=version_id, metadata=metadata, index_mode=index_mode,
+            horizons=horizons, knowledge_time=knowledge_time,
         )
 
     def assert_world_accessibility(self, *, agent: str, from_world: str, to_world: str, kind: AccessibilityKind | str,
                                    valid: TemporalIntervalInput | None = None, valid_from: PointInput | None = None, valid_to: PointInput | None = None,
                                    source: str | None = None, provenance: Mapping[str, object] | None = None,
                                    version_id: str | None = None, metadata: Mapping[str, object] | None = None,
-                                   index_mode: str | IndexMaintenanceMode = "maintain") -> ClaimVersion:
+                                   index_mode: str | IndexMaintenanceMode = "maintain",
+                                   horizons: Mapping[str, HorizonInput] | None = None,
+                                   knowledge_time: HorizonInput | None = None) -> ClaimVersion:
         """Append a positive temporal accessibility fact for one agent frame."""
         try:
             frame = AccessibilityKind(kind)
@@ -124,7 +136,8 @@ class EpistemicEngine:
             source=source, world=from_world,
             provenance={} if provenance is None else provenance,
             valid=valid, valid_from=valid_from, valid_to=valid_to,
-            version_id=version_id, metadata=metadata, index_mode=index_mode)
+            version_id=version_id, metadata=metadata, index_mode=index_mode,
+            horizons=horizons, knowledge_time=knowledge_time)
 
     # -- claim reads -------------------------------------------------------
 
@@ -135,17 +148,23 @@ class EpistemicEngine:
             version_id, system_time=system_time, through_commit=through_commit)
 
     def iter_claim_versions(self, claim_id: str | None = None, *, system_time: PointInput | None = None,
-                             through_commit: int | None = None) -> Iterator[ClaimVersion]:
+                             through_commit: int | None = None,
+                             horizon_policy: HorizonPolicy | None = None,
+                             knowledge_horizon: HorizonInput | None = None) -> Iterator[ClaimVersion]:
         """Iterate claim versions, optionally restricted to one claim ID."""
         return self._temporal.history().iter_claim_versions(
-            claim_id, system_time=system_time, through_commit=through_commit)
+            claim_id, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
 
     def get_claim_as_of(self, claim_id: str, *, valid_time: PointInput, system_time: PointInput | None = None,
-                         through_commit: int | None = None, hydrate: Hydrator | None = None) -> ClaimVersion | None:
+                         through_commit: int | None = None, hydrate: Hydrator | None = None,
+                         horizon_policy: HorizonPolicy | None = None,
+                         knowledge_horizon: HorizonInput | None = None) -> ClaimVersion | None:
         """Resolve one claim identity at valid time and a system horizon."""
         return self._temporal.history(hydrate=hydrate).get_claim_as_of(
             claim_id, valid_time=valid_time, system_time=system_time,
-            through_commit=through_commit)
+            through_commit=through_commit, horizon_policy=horizon_policy,
+            knowledge_horizon=knowledge_horizon)
 
     def iter_claims_as_of(self, **filters: Any) -> Iterator[ClaimVersion]:
         """Iterate visible claims matching indexed epistemic dimensions."""
@@ -159,7 +178,7 @@ class EpistemicEngine:
     # -- modal evaluation ---------------------------------------------------
 
     def entails(self, view: GraphReadView, agent: str, proposition: object, mode: str, *, world: str,
-                max_depth: int = 4, max_states: int = 1_000) -> ModalEntailmentResult:
+                max_depth: int = 4, max_states: int = 1_000, canonical_mapping: Any = None) -> ModalEntailmentResult:
         """Evaluate a bounded modal proposition under one pinned read view.
 
         Takes an already-pinned view instead of constructing one, so the
@@ -187,4 +206,5 @@ class EpistemicEngine:
         return evaluate_modal(
             view, expression, world=world,
             max_depth=max_depth, max_states=max_states,
+            canonical_mapping=canonical_mapping,
         )

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from ..readview import GraphReadView
 
 from ..epistemic import Claim
+from ..horizons import HorizonInput, HorizonPolicy, deserialize_horizons_header, resolve_horizon_policy
 
 from ..temporal import TemporalInstant, TemporalInterval, TemporalIntervalInput
 from ..versioning import (
@@ -123,6 +124,7 @@ class TemporalReader:
                     else normalize_version_id(header["supersedes_version_id"])
                 ),
                 "reason": header.get("reason"),
+                "horizons": deserialize_horizons_header(header.get("horizons")),
             }
         except (KeyError, TypeError, ValueError) as exc:
             raise TemporalCorruptionError("invalid temporal version header values") from exc
@@ -645,7 +647,9 @@ def claim_valid_interval(valid: TemporalIntervalInput | None, valid_from: PointI
 
 def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, manifest: Mapping[str, Any],
                        database_id: str, valid_time: PointInput, system_time: PointInput | None = None,
-                       through_commit: int | None = None) -> Iterator[GraphReadView]:
+                       through_commit: int | None = None,
+                       horizon_policy: HorizonPolicy | None = None,
+                       knowledge_horizon: HorizonInput | None = None) -> Iterator[GraphReadView]:
     """Yield a temporal read view pinned to one visible commit horizon.
 
     ``graph`` is the live handle the returned view binds to; all history
@@ -655,6 +659,10 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
     from ..readview import GraphReadView, ReadViewProvenance
 
     instant = normalize_temporal_instant(valid_time)
+    policy = resolve_horizon_policy(
+        horizon_policy=horizon_policy,
+        knowledge_horizon=knowledge_horizon,
+    )
     if system_time is not None and through_commit is not None:
         raise ValueError("provide either system_time or through_commit, not both")
     allocated, _ = read_temporal_sequence(
@@ -701,5 +709,6 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
         backend_layout_version=manifest["backend"]["layout_version"],
         serializer_name=manifest["serializer"]["name"],
         serializer_format_version=manifest["serializer"]["format_version"],
+        horizon_policy=policy,
     )
     yield GraphReadView(graph, provenance)

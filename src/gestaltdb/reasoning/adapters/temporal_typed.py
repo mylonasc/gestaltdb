@@ -284,10 +284,16 @@ class PinnedTemporalTypedSource:
 
         # Pass 3: optional positive ClaimVersions (entity + literal).
         if self._claim_mapping is not None:
+            claim_policy = (
+                None
+                if self._claim_mapping.selection.horizon_policy.is_empty
+                else self._claim_mapping.selection.horizon_policy
+            )
             for cver in self._pinned.iter_claims_as_of(
                 valid_time=instant,
                 world=self._claim_mapping.world,
                 polarity=ClaimPolarity.POSITIVE,
+                horizon_policy=claim_policy,
             ):
                 tick_record()
                 yield from _project_claim_version(cver, self._claim_mapping)
@@ -343,7 +349,12 @@ def project_temporal_range(
             check_cancelled(cancel)
             add_bounds(ever.valid)
         if claim_mapping is not None:
-            for cver in source._pinned.iter_claim_versions():
+            claim_policy = (
+                None
+                if claim_mapping.selection.horizon_policy.is_empty
+                else claim_mapping.selection.horizon_policy
+            )
+            for cver in source._pinned.iter_claim_versions(horizon_policy=claim_policy):
                 check_cancelled(cancel)
                 add_bounds(cver.valid)
 

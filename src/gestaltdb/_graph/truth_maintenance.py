@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from ..temporal_engine import TemporalEngine
 from ..epistemic import Claim, ClaimObjectKind, ClaimPolarity
+from ..horizons import HorizonInput, HorizonPolicy, resolve_horizon_policy
 from ..ingestion import IndexMaintenanceMode
 from ..rules import (
     ClaimExplanation,
@@ -39,6 +40,7 @@ from ..versioning import (
 )
 from .stored_rules import (
     RULE_ENGINE_AGENT,
+    _derived_horizons,
     absence_checks,
     atom_accepts_fact,
     iter_rule_input_claims,
@@ -91,7 +93,9 @@ def last_truth_maintenance_instant(temporal: TemporalEngine, state_key: bytes) -
 def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                  as_of: PointInput | None = None, system_time: PointInput | None = None, world: str | None = None,
                  max_iterations: int = 100, max_derivations: int = 10_000, max_justifications: int = 100_000,
-                 index_mode: str | IndexMaintenanceMode = IndexMaintenanceMode.MAINTAIN) -> TruthMaintenanceResult:
+                 index_mode: str | IndexMaintenanceMode = IndexMaintenanceMode.MAINTAIN,
+                 horizon_policy: HorizonPolicy | None = None,
+                 knowledge_horizon: HorizonInput | None = None) -> TruthMaintenanceResult:
     """Incrementally reconcile derived claims with the current rule fixpoint.
 
     The authoritative base excludes claims emitted by the rule engine, so a
@@ -115,6 +119,8 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
     instant = last_truth_maintenance_instant(temporal, truth_state_key) if as_of is None else normalize_temporal_instant(as_of)
     if instant is None:
         raise ValueError("as_of is required for the first truth-maintenance pass")
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
+    derived_horizons = _derived_horizons(policy)
 
     with temporal.write_guard():
         input_horizon = temporal.system_horizon(system_time=system_time)
@@ -160,6 +166,7 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
             world=world,
             needs_negative=needs_negative,
             declared_worlds=declared_worlds,
+            horizon_policy=policy,
         ):
             claim = version.claim
             if claim is None:
@@ -407,7 +414,8 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
             current = existing.get(key)
             if current is None:
                 writes.append(ClaimVersionWrite.assertion(
-                    claim, output["valid"], version_id=result_ids[key]
+                    claim, output["valid"], version_id=result_ids[key],
+                    horizons=derived_horizons,
                 ))
                 operations.append("assert")
             else:
@@ -416,6 +424,7 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                     supersedes_version_id=current.version_id,
                     valid=output["valid"],
                     version_id=result_ids[key],
+                    horizons=derived_horizons,
                 ))
                 operations.append("correct")
                 if current.valid.start < output["valid"].start:
@@ -426,6 +435,7 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                             current.valid.start, output["valid"].start
                         ),
                         reason="derived validity no longer supported",
+                        horizons=derived_horizons,
                     ))
                 if output["valid"].end is not None and (
                     current.valid.end is None
@@ -438,6 +448,7 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                             output["valid"].end, current.valid.end
                         ),
                         reason="derived validity no longer supported",
+                        horizons=derived_horizons,
                     ))
         for key in sorted(set(existing) - set(outputs), key=lambda item: (item[0], item[1], str(item[2]), item[3])):
             current = existing[key]
@@ -446,6 +457,7 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                 supersedes_version_id=current.version_id,
                 valid=current.valid,
                 reason="final rule support disappeared",
+                horizons=derived_horizons,
             ))
             operations.append("retract")
 
@@ -506,15 +518,20 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
 
 
 def explain_claim(temporal: TemporalEngine, *, claim_id: str, valid_time: PointInput,
-                system_time: PointInput | None = None, max_depth: int = 100, max_nodes: int = 10_000) -> ClaimExplanation | None:
+                system_time: PointInput | None = None, max_depth: int = 100, max_nodes: int = 10_000,
+                horizon_policy: HorizonPolicy | None = None,
+                knowledge_horizon: HorizonInput | None = None) -> ClaimExplanation | None:
     """Return a finite derivation graph for a visible historical claim."""
     if isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth < 0:
         raise ValueError("max_depth must be a non-negative integer")
     if isinstance(max_nodes, bool) or not isinstance(max_nodes, int) or max_nodes < 1:
         raise ValueError("max_nodes must be a positive integer")
     instant = normalize_temporal_instant(valid_time)
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     horizon = temporal.system_horizon(system_time=system_time)
-    root = temporal.entity_as_of("claim", claim_id, valid_time=instant, through_commit=horizon)
+    root = temporal.entity_as_of(
+        "claim", claim_id, valid_time=instant, through_commit=horizon, horizon_policy=policy
+    )
     if root is None:
         return None
     commit = temporal.get_temporal_commit(horizon)

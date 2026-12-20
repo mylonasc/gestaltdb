@@ -8,8 +8,15 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from .horizons import (
+    EMPTY_HORIZON_POLICY,
+    HorizonInput,
+    HorizonPolicy,
+    intersect_horizon_policies,
+    resolve_horizon_policy,
+)
 from .temporal import TemporalInstant
-from .versioning import canonical_json_bytes, normalize_temporal_instant
+from .versioning import TemporalVersionError, canonical_json_bytes, normalize_temporal_instant
 
 
 class ProvenanceMismatchError(ValueError):
@@ -32,6 +39,7 @@ class ReadViewProvenance:
     serializer_format_version: int
     snapshot_kind: str = "commit_visibility"
     format_version: int = 1
+    horizon_policy: HorizonPolicy = EMPTY_HORIZON_POLICY
 
     @property
     def token(self) -> str:
@@ -39,7 +47,7 @@ class ReadViewProvenance:
         return hashlib.sha256(canonical_json_bytes(self._payload())).hexdigest()
 
     def _payload(self) -> dict:
-        return {
+        payload = {
             "format_version": self.format_version,
             "database_id": self.database_id,
             "commit_horizon": self.commit_horizon,
@@ -57,6 +65,9 @@ class ReadViewProvenance:
                 "format_version": self.serializer_format_version,
             },
         }
+        if not self.horizon_policy.is_empty:
+            payload["horizon_policy"] = self.horizon_policy.to_dict()
+        return payload
 
     def to_dict(self) -> dict:
         """Return canonical JSON-compatible provenance including its token."""
@@ -74,6 +85,12 @@ class ReadViewProvenance:
         try:
             backend = value["backend"]
             serializer = value["serializer"]
+            raw_horizon = value.get("horizon_policy")
+            horizon_policy = (
+                EMPTY_HORIZON_POLICY
+                if raw_horizon is None
+                else HorizonPolicy.from_dict(raw_horizon)
+            )
             provenance = cls(
                 format_version=value["format_version"],
                 database_id=value["database_id"],
@@ -87,9 +104,10 @@ class ReadViewProvenance:
                 serializer_name=serializer["name"],
                 serializer_format_version=serializer["format_version"],
                 snapshot_kind=backend["snapshot_kind"],
+                horizon_policy=horizon_policy,
             )
             token = value["token"]
-        except (KeyError, TypeError) as exc:
+        except (KeyError, TypeError, TemporalVersionError) as exc:
             raise ProvenanceMismatchError("read-view provenance is incomplete") from exc
         if not isinstance(token, str) or token != provenance.token:
             raise ProvenanceMismatchError("read-view provenance token mismatch")
@@ -438,10 +456,26 @@ class GraphReadView:
         self._claim_overrides = vars(graph)
         self.provenance = provenance
         self.valid_time = TemporalInstant(provenance.valid_time_us)
+        self.horizon_policy = provenance.horizon_policy
 
     @property
     def commit_horizon(self) -> int:
         return self.provenance.commit_horizon
+
+    def _effective_horizon(
+        self,
+        horizon_policy: HorizonPolicy | None = None,
+        knowledge_horizon: HorizonInput | None = None,
+    ) -> HorizonPolicy:
+        extra = resolve_horizon_policy(
+            horizon_policy=horizon_policy,
+            knowledge_horizon=knowledge_horizon,
+        )
+        return intersect_horizon_policies(
+            self.horizon_policy,
+            extra,
+            error_cls=ProvenanceMismatchError,
+        )
 
     def get_node_version(self, version_id):
         return self._history.get_node_version(version_id, through_commit=self.commit_horizon)
@@ -452,46 +486,67 @@ class GraphReadView:
     def get_claim_version(self, version_id):
         return self._history.get_claim_version(version_id, through_commit=self.commit_horizon)
 
-    def iter_node_versions(self, logical_id=None):
-        return self._history.iter_node_versions(logical_id, through_commit=self.commit_horizon)
+    def iter_node_versions(self, logical_id=None, *, horizon_policy=None, knowledge_horizon=None):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
+        return self._history.iter_node_versions(
+            logical_id, through_commit=self.commit_horizon, horizon_policy=effective,
+        )
 
-    def iter_edge_versions(self, logical_id=None):
-        return self._history.iter_edge_versions(logical_id, through_commit=self.commit_horizon)
+    def iter_edge_versions(self, logical_id=None, *, horizon_policy=None, knowledge_horizon=None):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
+        return self._history.iter_edge_versions(
+            logical_id, through_commit=self.commit_horizon, horizon_policy=effective,
+        )
 
-    def iter_claim_versions(self, claim_id=None):
-        return self._history.iter_claim_versions(claim_id, through_commit=self.commit_horizon)
+    def iter_claim_versions(self, claim_id=None, *, horizon_policy=None, knowledge_horizon=None):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
+        return self._history.iter_claim_versions(
+            claim_id, through_commit=self.commit_horizon, horizon_policy=effective,
+        )
 
-    def get_node_as_of(self, logical_id, *, valid_time=None):
+    def get_node_as_of(self, logical_id, *, valid_time=None, horizon_policy=None, knowledge_horizon=None):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
         return self._history.get_node_as_of(
             logical_id,
             valid_time=self.valid_time if valid_time is None else valid_time,
             through_commit=self.commit_horizon,
+            horizon_policy=effective,
         )
 
-    def get_edge_as_of(self, logical_id, *, valid_time=None):
+    def get_edge_as_of(self, logical_id, *, valid_time=None, horizon_policy=None, knowledge_horizon=None):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
         return self._history.get_edge_as_of(
             logical_id,
             valid_time=self.valid_time if valid_time is None else valid_time,
             through_commit=self.commit_horizon,
+            horizon_policy=effective,
         )
 
-    def get_claim_as_of(self, claim_id, *, valid_time=None):
+    def get_claim_as_of(self, claim_id, *, valid_time=None, horizon_policy=None, knowledge_horizon=None):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
         return self._history.get_claim_as_of(
             claim_id,
             valid_time=self.valid_time if valid_time is None else valid_time,
             through_commit=self.commit_horizon,
+            horizon_policy=effective,
         )
 
-    def iter_claims_as_of(self, *, valid_time=None, **kwargs):
+    def iter_claims_as_of(self, *, valid_time=None, horizon_policy=None, knowledge_horizon=None, **kwargs):
         iterator = self._claim_overrides.get(
             "iter_claims_as_of", self._history.iter_claims_as_of)
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
+        if not effective.is_empty:
+            kwargs["horizon_policy"] = effective
         return iterator(
             valid_time=self.valid_time if valid_time is None else valid_time,
             through_commit=self.commit_horizon,
             **kwargs,
         )
 
-    def claim_status(self, subject, predicate, object, *, valid_time=None, **kwargs):
+    def claim_status(self, subject, predicate, object, *, valid_time=None, horizon_policy=None, knowledge_horizon=None, **kwargs):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
+        if not effective.is_empty:
+            kwargs["horizon_policy"] = effective
         return self._history.claim_status(
             subject,
             predicate,
@@ -501,25 +556,31 @@ class GraphReadView:
             **kwargs,
         )
 
-    def evaluate_modal(self, expression, *, world, max_depth=4, max_states=1_000):
+    def evaluate_modal(self, expression, *, world, max_depth=4, max_states=1_000, canonical_mapping=None):
         """Evaluate a bounded modal expression at this view's fixed horizon."""
         from .modal import evaluate_modal
 
         return evaluate_modal(
-            self, expression, world=world, max_depth=max_depth, max_states=max_states
+            self, expression, world=world, max_depth=max_depth, max_states=max_states,
+            canonical_mapping=canonical_mapping,
         )
 
-    def iter_edges_as_of(self, *, valid_time=None, **kwargs):
+    def iter_edges_as_of(self, *, valid_time=None, horizon_policy=None, knowledge_horizon=None, **kwargs):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
+        if not effective.is_empty:
+            kwargs["horizon_policy"] = effective
         return self._history.iter_edges_as_of(
             valid_time=self.valid_time if valid_time is None else valid_time,
             through_commit=self.commit_horizon,
             **kwargs,
         )
 
-    def iter_nodes_as_of(self, *, valid_time=None):
+    def iter_nodes_as_of(self, *, valid_time=None, horizon_policy=None, knowledge_horizon=None):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
         return self._history.iter_nodes_as_of(
             valid_time=self.valid_time if valid_time is None else valid_time,
             through_commit=self.commit_horizon,
+            horizon_policy=effective,
         )
 
     def get_node(self, key):

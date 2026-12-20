@@ -100,6 +100,7 @@ runnable usage patterns, and ``docs/`` for the Sphinx user guide.
 
 from .sampling import AsyncBatchFeeder, ExternalNeighborSamplingSpec, HardNegativeConfig, LayeredSampleBatch, NeighborSamplingSpec, RandomWalkBatch, SampledSubgraphBatch, SamplerEngine, SamplerSnapshot, SamplingHop, SamplingPattern
 from .epistemic import Claim, ClaimObjectKind, ClaimPolarity, ClaimStatus, claim_statement_id
+from .horizons import HorizonBound, HorizonPolicy
 from .modal import (
     AccessibilityKind,
     ModalEntailmentResult,
@@ -154,6 +155,8 @@ __all__ = [
     "EdgeList",
     "ExplanationEdge",
     "ExplanationNode",
+    "HorizonBound",
+    "HorizonPolicy",
     "IndexMaintenanceMode",
     "LabelHierarchy",
     "ModalEntailmentResult",

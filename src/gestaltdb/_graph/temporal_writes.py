@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from ..kvstores import KVStore
 
 from ..epistemic import Claim
+from ..horizons import normalize_horizons, serialize_horizons_header
 from ..versioning import (
     ClaimVersion,
     ClaimVersionWrite,
@@ -226,6 +227,12 @@ class TemporalCommitter:
             valid = valid_input or (target.valid if target is not None else None)
             if valid is None:
                 raise TemporalVersionError("a validity interval or superseded version is required")
+            if write.horizons is not None:
+                horizons = normalize_horizons(write.horizons)
+            elif target is not None:
+                horizons = target.horizons
+            else:
+                horizons = normalize_horizons(None)
 
             if isinstance(write, NodeVersionWrite):
                 entity_kind: EntityKind = "node"
@@ -287,6 +294,7 @@ class TemporalCommitter:
                 write.operation,
                 supersedes_version_id,
                 write.reason,
+                horizons,
                 payload,
             ))
 
@@ -313,9 +321,10 @@ class TemporalCommitter:
             operation,
             supersedes_version_id,
             reason,
+            horizons,
             payload,
         ) in enumerate(prepared_inputs):
-            header = {
+            header: dict[str, object] = {
                 "entity_kind": entity_kind,
                 "version_id": version_id,
                 "logical_id": logical_id,
@@ -328,6 +337,8 @@ class TemporalCommitter:
                 "supersedes_version_id": supersedes_version_id,
                 "reason": reason,
             }
+            if horizons:
+                header["horizons"] = serialize_horizons_header(horizons)
             prepared.append((version_id, encode_version_envelope(header, payload)))
 
         sequence = canonical_json_bytes({

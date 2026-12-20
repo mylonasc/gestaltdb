@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from ..kvstores import KVStore
 
 from ..epistemic import Claim, ClaimObjectKind, ClaimPolarity
+from ..horizons import HorizonInput
 from ..temporal import TemporalInput, TemporalInstant, TemporalInterval, TemporalIntervalInput
 from ..ingestion import IndexMaintenanceMode
 from ..versioning import (
@@ -41,20 +42,26 @@ from .temporal_types import CommitVersions, PointInput
 
 
 def put_node_version(commit_fn: CommitVersions, node: Node, *, valid: TemporalIntervalInput,
-                     version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> NodeVersion:
+                     version_id: str | None = None, metadata: Mapping[str, object] | None = None,
+                     index_mode: str | IndexMaintenanceMode = "maintain",
+                     horizons: Mapping[str, HorizonInput] | None = None,
+                     knowledge_time: HorizonInput | None = None) -> NodeVersion:
     """Append an immutable node assertion without changing the current graph."""
     commit = commit_fn(
-        [NodeVersionWrite.assertion(node, valid, version_id=version_id)],
+        [NodeVersionWrite.assertion(node, valid, version_id=version_id, horizons=horizons, knowledge_time=knowledge_time)],
         metadata=metadata, index_mode=index_mode,
     )
     return cast(NodeVersion, commit.versions[0])
 
 
 def put_edge_version(commit_fn: CommitVersions, edge: Edge, *, valid: TemporalIntervalInput,
-                     version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> EdgeVersion:
+                     version_id: str | None = None, metadata: Mapping[str, object] | None = None,
+                     index_mode: str | IndexMaintenanceMode = "maintain",
+                     horizons: Mapping[str, HorizonInput] | None = None,
+                     knowledge_time: HorizonInput | None = None) -> EdgeVersion:
     """Append an immutable edge assertion without changing the current graph."""
     commit = commit_fn(
-        [EdgeVersionWrite.assertion(edge, valid, version_id=version_id)],
+        [EdgeVersionWrite.assertion(edge, valid, version_id=version_id, horizons=horizons, knowledge_time=knowledge_time)],
         metadata=metadata, index_mode=index_mode,
     )
     return cast(EdgeVersion, commit.versions[0])
@@ -62,26 +69,34 @@ def put_edge_version(commit_fn: CommitVersions, edge: Edge, *, valid: TemporalIn
 
 def correct_node_version(commit_fn: CommitVersions, node: Node, *,
                          supersedes_version_id: str, valid: TemporalIntervalInput | None = None, version_id: str | None = None,
-                         metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> NodeVersion:
+                         metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                         horizons: Mapping[str, HorizonInput] | None = None,
+                         knowledge_time: HorizonInput | None = None) -> NodeVersion:
     """Append a corrected node payload while preserving the superseded version."""
     commit = commit_fn([NodeVersionWrite.correction(
         node,
         supersedes_version_id=supersedes_version_id,
         valid=valid,
         version_id=version_id,
+        horizons=horizons,
+        knowledge_time=knowledge_time,
     )], metadata=metadata, index_mode=index_mode)
     return cast(NodeVersion, commit.versions[0])
 
 
 def correct_edge_version(commit_fn: CommitVersions, edge: Edge, *,
                          supersedes_version_id: str, valid: TemporalIntervalInput | None = None, version_id: str | None = None,
-                         metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> EdgeVersion:
+                         metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                         horizons: Mapping[str, HorizonInput] | None = None,
+                         knowledge_time: HorizonInput | None = None) -> EdgeVersion:
     """Append a corrected edge payload while preserving the superseded version."""
     commit = commit_fn([EdgeVersionWrite.correction(
         edge,
         supersedes_version_id=supersedes_version_id,
         valid=valid,
         version_id=version_id,
+        horizons=horizons,
+        knowledge_time=knowledge_time,
     )], metadata=metadata, index_mode=index_mode)
     return cast(EdgeVersion, commit.versions[0])
 
@@ -89,7 +104,9 @@ def correct_edge_version(commit_fn: CommitVersions, edge: Edge, *,
 def retract_node_version(commit_fn: CommitVersions, logical_id: str, *, valid: TemporalIntervalInput | None = None,
                          valid_from: TemporalInput | None = None, supersedes_version_id: str | None = None,
                          reason: str | None = None, version_id: str | None = None, metadata: Mapping[str, object] | None = None,
-                         index_mode: str | IndexMaintenanceMode = "maintain") -> NodeVersion:
+                         index_mode: str | IndexMaintenanceMode = "maintain",
+                         horizons: Mapping[str, HorizonInput] | None = None,
+                         knowledge_time: HorizonInput | None = None) -> NodeVersion:
     """Append a node retraction over an explicit or inherited interval."""
     commit = commit_fn([NodeVersionWrite.retraction(
         logical_id,
@@ -98,6 +115,8 @@ def retract_node_version(commit_fn: CommitVersions, logical_id: str, *, valid: T
         supersedes_version_id=supersedes_version_id,
         reason=reason,
         version_id=version_id,
+        horizons=horizons,
+        knowledge_time=knowledge_time,
     )], metadata=metadata, index_mode=index_mode)
     return cast(NodeVersion, commit.versions[0])
 
@@ -105,7 +124,9 @@ def retract_node_version(commit_fn: CommitVersions, logical_id: str, *, valid: T
 def retract_edge_version(commit_fn: CommitVersions, logical_id: str, *, valid: TemporalIntervalInput | None = None,
                          valid_from: TemporalInput | None = None, supersedes_version_id: str | None = None,
                          reason: str | None = None, version_id: str | None = None, metadata: Mapping[str, object] | None = None,
-                         index_mode: str | IndexMaintenanceMode = "maintain") -> EdgeVersion:
+                         index_mode: str | IndexMaintenanceMode = "maintain",
+                         horizons: Mapping[str, HorizonInput] | None = None,
+                         knowledge_time: HorizonInput | None = None) -> EdgeVersion:
     """Append an edge retraction over an explicit or inherited interval."""
     commit = commit_fn([EdgeVersionWrite.retraction(
         logical_id,
@@ -114,6 +135,8 @@ def retract_edge_version(commit_fn: CommitVersions, logical_id: str, *, valid: T
         supersedes_version_id=supersedes_version_id,
         reason=reason,
         version_id=version_id,
+        horizons=horizons,
+        knowledge_time=knowledge_time,
     )], metadata=metadata, index_mode=index_mode)
     return cast(EdgeVersion, commit.versions[0])
 
@@ -122,7 +145,9 @@ def assert_claim(commit_fn: CommitVersions, *, subject: str, predicate: str, obj
                  source: str | None = None, confidence: float | None = None, world: str = "default", provenance: Mapping[str, object] | None = None,
                  object_kind: ClaimObjectKind | str = ClaimObjectKind.ENTITY, valid: TemporalIntervalInput | None = None,
                  valid_from: PointInput | None = None, valid_to: PointInput | None = None, version_id: str | None = None,
-                 metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> ClaimVersion:
+                 metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                 horizons: Mapping[str, HorizonInput] | None = None,
+                 knowledge_time: HorizonInput | None = None) -> ClaimVersion:
     """Append an immutable sourced assertion or denial."""
     interval = claim_valid_interval(valid, valid_from, valid_to, required=True)
     claim = Claim(
@@ -138,7 +163,10 @@ def assert_claim(commit_fn: CommitVersions, *, subject: str, predicate: str, obj
         provenance={} if provenance is None else provenance,
     )
     commit = commit_fn(
-        [ClaimVersionWrite.assertion(claim, cast(TemporalInterval, interval), version_id=version_id)],
+        [ClaimVersionWrite.assertion(
+            claim, cast(TemporalInterval, interval), version_id=version_id,
+            horizons=horizons, knowledge_time=knowledge_time,
+        )],
         metadata=metadata,
         index_mode=index_mode,
     )
@@ -148,7 +176,9 @@ def assert_claim(commit_fn: CommitVersions, *, subject: str, predicate: str, obj
 def correct_claim(reader: TemporalReader, commit_fn: CommitVersions, claim: Claim | str, *,
                   supersedes_version_id: str, confidence: object = _UNSET, provenance: object = _UNSET,
                   valid: TemporalIntervalInput | None = None, valid_from: PointInput | None = None, valid_to: PointInput | None = None, version_id: str | None = None,
-                  metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> ClaimVersion:
+                  metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                  horizons: Mapping[str, HorizonInput] | None = None,
+                  knowledge_time: HorizonInput | None = None) -> ClaimVersion:
     """Append corrected confidence/provenance for one claim identity.
 
     Explicit confidence/provenance keywords override the supplied Claim's
@@ -178,13 +208,17 @@ def correct_claim(reader: TemporalReader, commit_fn: CommitVersions, claim: Clai
         supersedes_version_id=supersedes_version_id,
         valid=interval,
         version_id=version_id,
+        horizons=horizons,
+        knowledge_time=knowledge_time,
     )], metadata=metadata, index_mode=index_mode)
     return cast(ClaimVersion, commit.versions[0])
 
 
 def retract_claim(commit_fn: CommitVersions, claim_id: str, *, valid: TemporalIntervalInput | None = None, valid_from: PointInput | None = None,
                   valid_to: PointInput | None = None, supersedes_version_id: str | None = None, reason: str | None = None,
-                  version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> ClaimVersion:
+                  version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                  horizons: Mapping[str, HorizonInput] | None = None,
+                  knowledge_time: HorizonInput | None = None) -> ClaimVersion:
     """Append a bitemporal retraction without deleting claim history."""
     interval = claim_valid_interval(valid, valid_from, valid_to, required=False)
     commit = commit_fn([ClaimVersionWrite.retraction(
@@ -193,6 +227,8 @@ def retract_claim(commit_fn: CommitVersions, claim_id: str, *, valid: TemporalIn
         supersedes_version_id=supersedes_version_id,
         reason=reason,
         version_id=version_id,
+        horizons=horizons,
+        knowledge_time=knowledge_time,
     )], metadata=metadata, index_mode=index_mode)
     return cast(ClaimVersion, commit.versions[0])
 

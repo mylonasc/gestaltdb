@@ -1,10 +1,10 @@
 {
   "status_authority": "EPIC_REASONING_ENGINE.md",
-  "reviewed_integration": "089583bea546a10ef27ff20254af87680cfd7575",
-  "review_date": "2026-11-02",
-  "reviewed_at": "2026-11-02T20:03:14Z",
+  "reviewed_integration": "8f143f9faddd775331d19baa6b491f8b23fc3793",
+  "review_date": "2026-12-20",
+  "reviewed_at": "2026-12-20T16:22:07Z",
   "roadmap": {"issue": 156, "state": "closed"},
-  "note": "Reviewed integrated HSA source 089583b after #450-#476; #477 corrected review records without changing library sources. The landing includes HSA-01/HSA-02/HSA-03/HSA-04/HSA-06 and the final 1,512-observation / 756-pair acceptance matrix. #194 is closed after the 2026-12-08 closure reconciliation; #451 is closed with all exit criteria evidenced (HSA-05 deferred and not required). Native adoption remains deferred and ordinary extraction remains default. #156/phases/#391-#396 remain closed; no changed GR dispositions.",
+  "note": "Reviewed published v0.18.0 source for #566 signed premises and pinned conflict evidence and #584 named identity and ontology extensions. GR-067/068/070/087 are Partial within their supported scopes. The HSA acceptance evidence remains tied to its original source 089583b. Ordinary extraction remains the default and automatic native adoption is deferred. Tracked issue states are unchanged.",
   "phases": {
     "RE-E1": {
       "issue": 157,

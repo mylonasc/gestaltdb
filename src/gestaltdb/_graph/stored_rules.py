@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from ..temporal_engine import TemporalEngine
 
 from ..epistemic import Claim, ClaimObjectKind, ClaimPolarity
+from ..horizons import HorizonInput, HorizonPolicy, HorizonValue, resolve_horizon_policy
 from ..ingestion import IndexMaintenanceMode
 from ..rules import (
     ClaimExplanation,
@@ -222,6 +223,7 @@ def iter_rule_input_claims(
     world: str | None,
     needs_negative: bool,
     declared_worlds: frozenset[str],
+    horizon_policy: HorizonPolicy | None = None,
 ) -> Iterator[ClaimVersion]:
     """Iterate active claim versions covering the requested world plus declared cross-world premises."""
     polarity: ClaimPolarity | None = None if needs_negative else ClaimPolarity.POSITIVE
@@ -230,6 +232,7 @@ def iter_rule_input_claims(
             valid_time=instant,
             polarity=polarity,
             through_commit=horizon,
+            horizon_policy=horizon_policy,
         )
         return
     worlds = sorted({world, *declared_worlds})
@@ -239,6 +242,7 @@ def iter_rule_input_claims(
             polarity=polarity,
             world=target_w,
             through_commit=horizon,
+            horizon_policy=horizon_policy,
         )
 
 
@@ -320,10 +324,23 @@ def absence_checks(rule: RuleVersion, bindings: Mapping[str, RuleScalar], valid:
     return tuple(checks)
 
 
+def _derived_horizons(policy: HorizonPolicy) -> Mapping[str, HorizonValue] | None:
+    if not policy.bounds:
+        return None
+    stamped: dict[str, HorizonValue] = {}
+    for axis, bound in policy.bounds:
+        value = bound.max_value if bound.max_value is not None else bound.min_value
+        if value is not None:
+            stamped[axis] = value
+    return stamped or None
+
+
 def run_rules(temporal: TemporalEngine, *,
               as_of: PointInput, system_time: PointInput | None = None, world: str | None = None,
               max_iterations: int = 100, max_derivations: int = 10_000, max_justifications: int = 100_000,
-              index_mode: str | IndexMaintenanceMode = IndexMaintenanceMode.MAINTAIN) -> RuleRunResult:
+              index_mode: str | IndexMaintenanceMode = IndexMaintenanceMode.MAINTAIN,
+              horizon_policy: HorizonPolicy | None = None,
+              knowledge_horizon: HorizonInput | None = None) -> RuleRunResult:
     """Evaluate active rules semi-naively and persist a bounded fixpoint.
 
     Positive components run in stratification order. Only positive
@@ -348,6 +365,8 @@ def run_rules(temporal: TemporalEngine, *,
         raise ValueError("index_mode must be a valid IndexMaintenanceMode")
 
     instant = normalize_temporal_instant(as_of)
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
+    derived_horizons = _derived_horizons(policy)
     horizon = temporal.system_horizon(system_time=system_time)
     rules, strata = rule_program(temporal.store, system_time=system_time)
     if not rules:
@@ -393,6 +412,7 @@ def run_rules(temporal: TemporalEngine, *,
         world=world,
         needs_negative=needs_negative,
         declared_worlds=declared_worlds,
+        horizon_policy=policy,
     ):
         claim = version.claim
         if claim is None:
@@ -598,13 +618,15 @@ def run_rules(temporal: TemporalEngine, *,
         )
         if existing is None:
             writes.append(ClaimVersionWrite.assertion(
-                claim, output["valid"], version_id=output["version_id"]
+                claim, output["valid"], version_id=output["version_id"],
+                horizons=derived_horizons,
             ))
         else:
             writes.append(ClaimVersionWrite.correction(
                 claim,
                 supersedes_version_id=existing.version_id,
                 valid=output["valid"],
+                horizons=derived_horizons,
             ))
 
     if not writes:
