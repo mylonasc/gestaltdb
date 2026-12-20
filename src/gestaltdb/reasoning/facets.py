@@ -20,7 +20,6 @@ Termination & bounds contract:
 
 from __future__ import annotations
 
-import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal as TypingLiteral
@@ -36,6 +35,10 @@ _NUMERIC_KINDS = ("integer", "float", "instant")
 _VALID_OP_TYPE = TypingLiteral["==", "!=", "<", "<=", ">", ">="]
 
 
+def _is_finite(value: float) -> bool:
+    return value == value and value not in (float("inf"), float("-inf"))
+
+
 def _check_op(op: object) -> str:
     if not isinstance(op, str) or op not in _VALID_OPS:
         raise ReasoningError(f"facet comparison op must be one of {_VALID_OPS}, got {op!r}")
@@ -48,7 +51,7 @@ def _check_operand(value: object, name: str) -> Variable | Literal:
     if isinstance(value, Literal):
         if value.kind not in _NUMERIC_KINDS:
             raise ReasoningError(f"facet {name} literal must be integer, float, or instant")
-        if value.kind == "float" and not math.isfinite(value.value):
+        if value.kind == "float" and not _is_finite(value.value):
             raise ReasoningError(f"facet {name} float literal must be finite")
         return value
     raise ReasoningError(f"facet {name} must be a Variable or numeric/instant Literal")
@@ -66,7 +69,7 @@ def _resolve_numeric(term: Variable | Literal, bindings: Mapping[Variable, objec
         raise ReasoningError("facet filter evaluated with unbound variables")
     if not isinstance(resolved, Literal) or resolved.kind not in _NUMERIC_KINDS:
         return None
-    if resolved.kind == "float" and not math.isfinite(resolved.value):
+    if resolved.kind == "float" and not _is_finite(resolved.value):
         return None
     return resolved
 
@@ -348,7 +351,7 @@ class NumericRangeFacet:
                 continue
             if not isinstance(bound, Literal) or bound.kind != self.kind:
                 raise ReasoningError(f"facet {label} must be a Literal of kind {self.kind!r}")
-            if bound.kind == "float" and not math.isfinite(bound.value):
+            if bound.kind == "float" and not _is_finite(bound.value):
                 raise ReasoningError(f"facet {label} must be finite")
         if self.min_value is not None and self.max_value is not None:
             if self.min_value.value > self.max_value.value or (
@@ -360,7 +363,7 @@ class NumericRangeFacet:
     def admits(self, value: object) -> bool:
         if not isinstance(value, Literal) or value.kind != self.kind:
             return False
-        if value.kind == "float" and not math.isfinite(value.value):
+        if value.kind == "float" and not _is_finite(value.value):
             return False
         if self.min_value is not None:
             if value.value < self.min_value.value or (
