@@ -57,11 +57,13 @@ class RulesEngine:
         return _stored_rules.load_rule_catalog(self._temporal.store)
 
     def create_rule(self, rule_id: str, *, when: Iterable[object], then: object, not_when: Iterable[object] = (),
-                    closed_world: Iterable[object] = (), version_id: str | None = None) -> RuleVersion:
+                    closed_world: Iterable[object] = (), where: Iterable[object] = (),
+                    target_world: str | None = None, version_id: str | None = None) -> RuleVersion:
         """Validate and append one immutable version of a Horn rule."""
         return _stored_rules.create_rule(
             self._temporal, rule_id, when=when, then=then,
             not_when=not_when, closed_world=closed_world,
+            where=where, target_world=target_world,
             version_id=version_id,
         )
 

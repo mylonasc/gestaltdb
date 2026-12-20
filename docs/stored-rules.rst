@@ -89,6 +89,22 @@ negative claim, infer one, or make every missing predicate false. Negated variab
 must be safely bound; undeclared negation and negative dependency cycles reject
 before the catalog changes.
 
+For **explicit signed-denial premises**, pass
+``RuleAtom(subject, predicate, object, polarity="negative")`` inside ``when=[...]``:
+it matches observed negative claims directly (without requiring ``closed_world``
+or conflating denials with absence). ``create_rule`` also accepts:
+
+- ``where=[RuleComparison(op, left, right), ...]`` for kind-strict scalar
+  comparison filters over bound variables (matching literal-object claims via
+  ``RuleAtom(..., object_kind="literal")`` or comparison-bound variables), and
+- opt-in cross-world premises via ``RuleAtom(..., world="source_world")`` with
+  an explicit ``target_world="..."`` for derived conclusions.
+
+``graph.rules.maintain`` tracks premise versions across positive claims,
+signed denials, literal claims, and declared cross-world premises so changing
+or retracting any supporting claim updates or retracts derived conclusions
+accurately.
+
 Stored-rule absence is conservative over a candidate conclusion interval: any
 overlap with a disqualifying positive claim blocks the derivation. It does not
 split out a surviving subinterval automatically. See the complete scoped-absence

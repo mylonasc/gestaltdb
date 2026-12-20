@@ -42,3 +42,14 @@ termination contract, implement with exact origins, add oracle/parity and
 failure tests, measure cost, then change the matrix, the subsets and the
 pinned ``matrix_digest`` together. The digest test makes silent widening
 impossible — every new row arrives with its evidence.
+
+Bounded datatype and interval facets
+------------------------------------
+
+``gestaltdb-validation-v1`` admits ``datatype-facets`` and
+``interval-duration-facets`` through :mod:`gestaltdb.reasoning.facets`
+(``NumericRangeFacet`` / ``validate_facets``, ``NumericDeltaFilter``,
+``IntervalDurationFilter``, and ``IntervalGapFilter``). All rule filters in
+this fragment are strictly **filter-only** (non-generating) over variables
+already bound by relational body atoms, preserving finite termination and
+kind-strict semantics without general OWL datatype reasoning.

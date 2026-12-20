@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Iterable, Mapping, cast
 
+from .facets import FacetFilter, ground_filter
 from .model import ReasoningError, ReasoningLimits, Variable, _text
 from .terms import Literal
 from .typed import (
@@ -100,7 +101,7 @@ class TypedFactWitness:
     fact: TypedFact
     rule: GenericRule | AggregateRule | None
     premises: tuple[TypedFact, ...] = ()
-    comparisons: tuple[Comparison, ...] = ()
+    comparisons: tuple[Comparison | FacetFilter, ...] = ()
     absence: tuple[AbsenceCheck, ...] = ()
     aggregates: tuple[AggregateDerivation, ...] = ()
 
@@ -116,8 +117,8 @@ class TypedFactWitness:
         aggregates = tuple(self.aggregates)
         if not all(isinstance(item, TypedFact) for item in premises):
             raise ReasoningError("witness premises must contain only TypedFact values")
-        if not all(isinstance(item, Comparison) for item in comparisons):
-            raise ReasoningError("witness comparisons must contain only Comparison values")
+        if not all(isinstance(item, (Comparison, FacetFilter)) for item in comparisons):
+            raise ReasoningError("witness comparisons must contain only Comparison or FacetFilter values")
         if not all(isinstance(item, AbsenceCheck) for item in absence):
             raise ReasoningError("witness absence must contain only AbsenceCheck values")
         if not all(isinstance(item, AggregateDerivation) for item in aggregates):
@@ -148,11 +149,7 @@ class TypedFactWitness:
             if len(premises) != len(self.rule.body):
                 raise ReasoningError("derived witnesses need one premise per body atom")
             bindings = self._check_premises(premises)
-            expected = tuple(Comparison(
-                item.op,
-                bindings[item.left] if isinstance(item.left, Variable) else item.left,
-                bindings[item.right] if isinstance(item.right, Variable) else item.right)
-                for item in self.rule.filters)
+            expected = tuple(ground_filter(item, bindings) for item in self.rule.filters)
             if comparisons != expected:
                 raise ReasoningError("witness comparisons must match every grounded rule filter")
             for check in comparisons:
@@ -383,7 +380,7 @@ class _TypedProofCollector:
         self._inputs.clear()
 
     def derived(self, fact: TypedFact, rule, premises: tuple[TypedFact, ...],
-                comparisons: tuple[Comparison, ...], absence: tuple[AbsenceCheck, ...],
+                comparisons: tuple[Comparison | FacetFilter, ...], absence: tuple[AbsenceCheck, ...],
                 aggregates: tuple[AggregateDerivation, ...]) -> None:
         cost = (len(premises) + len(comparisons) + len(absence)
                 + sum(len(item.operands) for item in aggregates))

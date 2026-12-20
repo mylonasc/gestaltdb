@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import Callable, Iterable
 
+from .facets import FacetFilter
 from .model import ReasoningError, ReasoningLimits, check_cancelled
 from .typed import Comparison, GenericEngine, GenericProgram, GenericRule, TypedAtom, TypedFact
 from .typed_results import GenericResult
@@ -34,7 +35,7 @@ class SignedRule:
     rule_id: str
     body: tuple[TypedAtom | Denied, ...]
     head: TypedAtom
-    filters: tuple[Comparison, ...] = ()
+    filters: tuple[Comparison | FacetFilter, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.body, (list, tuple)):
@@ -74,7 +75,7 @@ class SignedWitness:
     fact: TypedFact | Denial
     rule_id: str | None
     premises: tuple[TypedFact | Denial, ...]
-    comparisons: tuple[Comparison, ...]
+    comparisons: tuple[Comparison | FacetFilter, ...]
 
 
 @dataclass(frozen=True)

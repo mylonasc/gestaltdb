@@ -40,15 +40,19 @@ from ..versioning import (
 from .stored_rules import (
     RULE_ENGINE_AGENT,
     absence_checks,
+    atom_accepts_fact,
+    iter_rule_input_claims,
     iter_rule_versions,
     justification_order,
+    program_requirements,
+    rule_comparison_vars,
     rule_justifications,
     rule_program,
     rule_scope,
+    unify_scalar,
 )
-from .temporal_selection import _UNSET
 from .temporal_types import PointInput
-from .stored_rule_types import ConclusionKey, EncodedJustification, JoinRow, Justification, MaintenanceFact, MaintenanceOutput, SupportReference
+from .stored_rule_types import ConclusionKey, EncodedJustification, JoinRow, Justification, MaintenanceFact, MaintenanceOutput, RuleScalar, SupportReference
 
 TRUTH_MAINTENANCE_STATE_KEY = b"rules:truth-maintenance:v1"
 
@@ -122,33 +126,51 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
         existing: dict[ConclusionKey, ClaimVersion] = {}
 
         def conclusion_key(subject: str, predicate: str, object_value: object, claim_world: str) -> ConclusionKey:
-            return subject, predicate, cast(str, object_value), claim_world
+            return subject, predicate, cast(RuleScalar, object_value), claim_world
 
-        def add_fact(reference: SupportReference, subject: str, predicate: str, object_value: object, claim_world: str, valid: TemporalInterval) -> MaintenanceFact:
+        def add_fact(
+            reference: SupportReference,
+            subject: str,
+            predicate: str,
+            object_value: object,
+            claim_world: str,
+            valid: TemporalInterval,
+            polarity: ClaimPolarity = ClaimPolarity.POSITIVE,
+            object_kind: ClaimObjectKind = ClaimObjectKind.ENTITY,
+        ) -> MaintenanceFact:
             fact: MaintenanceFact = {
                 "ref": reference,
                 "subject": subject,
                 "predicate": predicate,
-                "object": cast(str, object_value),
+                "object": cast(RuleScalar, object_value),
                 "world": claim_world,
                 "valid": valid,
+                "polarity": polarity,
+                "object_kind": object_kind,
             }
             facts.append(fact)
             facts_by_predicate.setdefault(predicate, []).append(fact)
             return fact
 
-        for version in temporal.history().iter_claims_as_of(
-            valid_time=instant,
-            polarity=ClaimPolarity.POSITIVE,
+        needs_negative, needs_literal, declared_worlds = program_requirements(rules)
+        for version in iter_rule_input_claims(
+            temporal,
+            instant=instant,
+            horizon=input_horizon,
             world=world,
-            through_commit=input_horizon,
+            needs_negative=needs_negative,
+            declared_worlds=declared_worlds,
         ):
             claim = version.claim
-            if claim is None or claim.object_kind is not ClaimObjectKind.ENTITY:
+            if claim is None:
                 continue
+            if claim.object_kind is not ClaimObjectKind.ENTITY:
+                if not needs_literal or not isinstance(claim.object, (str, int, float, bool)):
+                    continue
             key = conclusion_key(claim.subject, claim.predicate, claim.object, claim.world)
             if claim.agent == RULE_ENGINE_AGENT and claim.provenance.get("derived_by") == "gestaltdb.rules":
-                existing[key] = version
+                if world is None or claim.world == world:
+                    existing[key] = version
                 continue
             add_fact(
                 ("version", version.version_id),
@@ -157,22 +179,14 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                 claim.object,
                 claim.world,
                 version.valid,
+                cast(ClaimPolarity, claim.polarity),
+                cast(ClaimObjectKind, claim.object_kind),
             )
 
         def union_validity(left: TemporalInterval, right: TemporalInterval) -> TemporalInterval:
             start = min(left.start, right.start)
             end = None if left.end is None or right.end is None else max(left.end, right.end)
             return TemporalInterval(start, end)
-
-        def unify(term: str, value: str, bindings: dict[str, str]) -> dict[str, str] | None:
-            if not term.startswith("?"):
-                return bindings if term == value else None
-            current = bindings.get(term, _UNSET)
-            if current is not _UNSET:
-                return bindings if current == value else None
-            updated = dict(bindings)
-            updated[term] = value
-            return updated
 
         outputs: dict[ConclusionKey, MaintenanceOutput] = {}
         iterations = 0
@@ -191,17 +205,19 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                     )
                 next_delta: dict[ConclusionKey, MaintenanceOutput] = {}
                 for rule in stratum_rules:
+                    comp_vars = rule_comparison_vars(rule)
                     rows: list[JoinRow[SupportReference]] = [({}, (), None, None, False)]
                     for atom in rule.when:
                         joined: list[JoinRow[SupportReference]] = []
                         for bindings, premises, valid, row_world, used_delta in rows:
                             for fact in facts_by_predicate.get(atom.predicate, ()):
-                                if row_world is not None and fact["world"] != row_world:
+                                ok, next_world = atom_accepts_fact(atom, fact, row_world, comp_vars)
+                                if not ok:
                                     continue
-                                subject_bindings = unify(atom.subject, fact["subject"], bindings)
+                                subject_bindings = unify_scalar(atom.subject, fact["subject"], bindings)
                                 if subject_bindings is None:
                                     continue
-                                bound = unify(atom.object, fact["object"], subject_bindings)
+                                bound = unify_scalar(atom.object, fact["object"], subject_bindings)
                                 if bound is None:
                                     continue
                                 intersection = fact["valid"] if valid is None else valid.intersection(fact["valid"])
@@ -211,7 +227,7 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                                     bound,
                                     (*premises, fact["ref"]),
                                     intersection,
-                                    fact["world"],
+                                    next_world,
                                     used_delta or fact["ref"] in delta,
                                 ))
                         rows = joined
@@ -220,15 +236,30 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                     for bindings, premises, valid, row_world, used_delta in rows:
                         if not used_delta:
                             continue
-                        valid, row_world = cast(TemporalInterval, valid), cast(str, row_world)
+                        if rule.where and not all(comp.holds(bindings) for comp in rule.where):
+                            continue
+                        out_world = rule.target_world or rule.then.world or row_world
+                        if out_world is None:
+                            continue
+                        if world is not None and out_world != world:
+                            continue
+                        valid = cast(TemporalInterval, valid)
                         absences = absence_checks(
-                            rule, bindings, valid, row_world, facts_by_predicate, scope
+                            rule, bindings, valid, out_world, facts_by_predicate, scope
                         )
                         if absences is None:
                             continue
-                        subject = bindings.get(rule.then.subject, rule.then.subject)
-                        object_value = bindings.get(rule.then.object, rule.then.object)
-                        key = conclusion_key(subject, rule.then.predicate, object_value, row_world)
+                        subject_raw = bindings.get(rule.then.subject, rule.then.subject)
+                        if not isinstance(subject_raw, str):
+                            continue
+                        object_value = (
+                            bindings.get(rule.then.object, rule.then.object)
+                            if isinstance(rule.then.object, str)
+                            else rule.then.object
+                        )
+                        if rule.then.object_kind is ClaimObjectKind.ENTITY and not isinstance(object_value, str):
+                            continue
+                        key = conclusion_key(subject_raw, rule.then.predicate, object_value, out_world)
                         output = outputs.get(key)
                         if output is None:
                             if len(outputs) >= max_derivations:
@@ -236,11 +267,13 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                                     f"truth maintenance exceeded max_derivations={max_derivations}"
                                 )
                             output = {
-                                "subject": subject,
+                                "subject": subject_raw,
                                 "predicate": rule.then.predicate,
                                 "object": object_value,
-                                "world": row_world,
+                                "world": out_world,
                                 "valid": valid,
+                                "polarity": ClaimPolarity.POSITIVE,
+                                "object_kind": rule.then.object_kind,
                                 "supports": set(),
                                 "fact": None,
                             }
@@ -270,6 +303,8 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                             output["object"],
                             output["world"],
                             output["valid"],
+                            ClaimPolarity.POSITIVE,
+                            output["object_kind"],
                         )
                         output["fact"] = output_fact
                     else:
@@ -352,7 +387,7 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
 
         writes = []
         operations = []
-        for key in sorted(outputs):
+        for key in sorted(outputs, key=lambda item: (item[0], item[1], str(item[2]), item[3])):
             if key not in changed:
                 continue
             output = outputs[key]
@@ -363,6 +398,7 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                 ClaimPolarity.POSITIVE,
                 RULE_ENGINE_AGENT,
                 world=output["world"],
+                object_kind=output["object_kind"],
                 provenance={
                     "derived_by": "gestaltdb.rules",
                     "justifications": encoded_supports(output),
@@ -403,7 +439,7 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
                         ),
                         reason="derived validity no longer supported",
                     ))
-        for key in sorted(set(existing) - set(outputs)):
+        for key in sorted(set(existing) - set(outputs), key=lambda item: (item[0], item[1], str(item[2]), item[3])):
             current = existing[key]
             writes.append(ClaimVersionWrite.retraction(
                 current.logical_id,
@@ -434,6 +470,7 @@ def maintain_truth(temporal: TemporalEngine, truth_state_key: bytes, *,
             claim = Claim(
                 output["subject"], output["predicate"], output["object"],
                 ClaimPolarity.POSITIVE, RULE_ENGINE_AGENT, world=output["world"],
+                object_kind=output["object_kind"],
             )
             derived[claim.claim_id] = {
                 "version_id": result_ids[key],

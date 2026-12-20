@@ -69,6 +69,20 @@ Positive Horn Rules
    :members:
    :show-inheritance:
 
+Bounded Datatype and Interval Facets
+------------------------------------
+
+.. automodule:: gestaltdb.reasoning.facets
+   :members:
+   :show-inheritance:
+
+Temporal Attributed Projection
+------------------------------
+
+.. automodule:: gestaltdb.reasoning.adapters.temporal_typed
+   :members:
+   :show-inheritance:
+
 Modal Evaluation
 ----------------
 

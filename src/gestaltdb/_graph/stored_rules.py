@@ -26,6 +26,7 @@ from ..rules import (
     ExplanationEdge,
     ExplanationNode,
     RuleAbsence,
+    RuleAtom,
     RuleError,
     RuleEvaluationLimitError,
     RuleJustification,
@@ -48,7 +49,7 @@ from ..versioning import (
 )
 from .temporal_selection import _UNSET
 from .temporal_types import PointInput
-from .stored_rule_types import AbsenceOrder, ConclusionKey, JoinRow, Justification, ReferenceT, RuleFact, RunFact, RunOutput
+from .stored_rule_types import AbsenceOrder, ConclusionKey, JoinRow, Justification, ReferenceT, RuleFact, RuleScalar, RunFact, RunOutput
 
 RULE_CATALOG_KEY = b"rules:catalog:v1"
 RULE_ENGINE_AGENT = "gestaltdb:rules"
@@ -75,7 +76,9 @@ def load_rule_catalog(store: KVStore) -> tuple[RuleVersion, ...]:
 
 
 def create_rule(temporal: TemporalEngine, rule_id: str, *, when: Iterable[object], then: object,
-                not_when: Iterable[object] = (), closed_world: Iterable[object] = (), version_id: str | None = None) -> RuleVersion:
+                not_when: Iterable[object] = (), closed_world: Iterable[object] = (),
+                where: Iterable[object] = (), target_world: str | None = None,
+                version_id: str | None = None) -> RuleVersion:
     """Validate and append one immutable version of a Horn rule."""
     store = temporal.store
     with temporal.write_guard():
@@ -94,6 +97,8 @@ def create_rule(temporal: TemporalEngine, rule_id: str, *, when: Iterable[object
             catalog_ordinal=len(catalog) + 1,
             not_when=not_when,
             closed=closed_world,
+            where=where,
+            target_world=target_world,
         )
         active = {item.rule_id: item for item in catalog}
         active[rule.rule_id] = rule
@@ -184,7 +189,112 @@ def rule_scope(rules: Iterable[RuleVersion]) -> tuple[str, ...]:
     return tuple(sorted({predicate for rule in rules for predicate in rule.closed}))
 
 
-def absence_checks(rule: RuleVersion, bindings: Mapping[str, str], valid: TemporalInterval, world: str | None, facts_by_predicate: Mapping[str, Sequence[RuleFact]], scope: tuple[str, ...]) -> tuple[RuleAbsence, ...] | None:
+def program_requirements(rules: Sequence[RuleVersion]) -> tuple[bool, bool, frozenset[str]]:
+    """Return ``(needs_negative, needs_literal, declared_worlds)`` for a rule program."""
+    needs_negative = any(
+        atom.polarity is ClaimPolarity.NEGATIVE
+        for rule in rules
+        for atom in rule.when
+    )
+    needs_literal = any(
+        atom.object_kind is ClaimObjectKind.LITERAL
+        for rule in rules
+        for atom in (*rule.when, *rule.not_when, rule.then)
+    ) or any(bool(rule.where) for rule in rules)
+    declared_worlds = frozenset(
+        w
+        for rule in rules
+        for w in (
+            *(atom.world for atom in (*rule.when, *rule.not_when)),
+            rule.target_world,
+            rule.then.world,
+        )
+        if w is not None
+    )
+    return needs_negative, needs_literal, declared_worlds
+
+
+def iter_rule_input_claims(
+    temporal: TemporalEngine,
+    *,
+    instant: TemporalInstant,
+    horizon: int,
+    world: str | None,
+    needs_negative: bool,
+    declared_worlds: frozenset[str],
+) -> Iterator[ClaimVersion]:
+    """Iterate active claim versions covering the requested world plus declared cross-world premises."""
+    polarity: ClaimPolarity | None = None if needs_negative else ClaimPolarity.POSITIVE
+    if world is None:
+        yield from temporal.history().iter_claims_as_of(
+            valid_time=instant,
+            polarity=polarity,
+            through_commit=horizon,
+        )
+        return
+    worlds = sorted({world, *declared_worlds})
+    for target_w in worlds:
+        yield from temporal.history().iter_claims_as_of(
+            valid_time=instant,
+            polarity=polarity,
+            world=target_w,
+            through_commit=horizon,
+        )
+
+
+def rule_comparison_vars(rule: RuleVersion) -> frozenset[str]:
+    """Variables referenced in ``rule.where`` comparisons."""
+    if not rule.where:
+        return frozenset()
+    return frozenset().union(*(comp.variables for comp in rule.where))
+
+
+def atom_accepts_fact(
+    atom: RuleAtom,
+    fact: RuleFact,
+    row_world: str | None,
+    comp_vars: frozenset[str],
+) -> tuple[bool, str | None]:
+    """Check polarity, object_kind, and world compatibility; return ``(ok, next_row_world)``."""
+    if fact["polarity"] is not atom.polarity:
+        return False, row_world
+    if atom.object_kind is ClaimObjectKind.LITERAL:
+        if fact["object_kind"] is not ClaimObjectKind.LITERAL:
+            return False, row_world
+    else:
+        allow_literal = isinstance(atom.object, str) and atom.object in comp_vars
+        if not allow_literal and fact["object_kind"] is not ClaimObjectKind.ENTITY:
+            return False, row_world
+    if atom.world is not None:
+        if fact["world"] != atom.world:
+            return False, row_world
+        return True, row_world
+    if row_world is not None and fact["world"] != row_world:
+        return False, row_world
+    return True, fact["world"]
+
+
+def unify_scalar(
+    term: RuleScalar,
+    value: RuleScalar,
+    bindings: dict[str, RuleScalar],
+) -> dict[str, RuleScalar] | None:
+    """Unify one stored-rule term (variable or scalar constant) with a claim value."""
+    if not (isinstance(term, str) and term.startswith("?")):
+        if type(term) is bool or type(value) is bool:
+            return bindings if type(term) is type(value) and term == value else None
+        return bindings if term == value else None
+    current = bindings.get(term, _UNSET)
+    if current is not _UNSET:
+        if type(current) is bool or type(value) is bool:
+            return bindings if type(current) is type(value) and current == value else None
+        return bindings if current == value else None
+    updated = dict(bindings)
+    updated[term] = value
+    return updated
+
+
+def absence_checks(rule: RuleVersion, bindings: Mapping[str, RuleScalar], valid: TemporalInterval, world: str | None, facts_by_predicate: Mapping[str, Sequence[RuleFact]], scope: tuple[str, ...]) -> tuple[RuleAbsence, ...] | None:
     """Return ground absence witnesses or ``None`` when negation is blocked.
 
     A negated atom is satisfied only when no matching positive claim
@@ -194,16 +304,19 @@ def absence_checks(rule: RuleVersion, bindings: Mapping[str, str], valid: Tempor
     """
     checks = []
     for position, atom in enumerate(rule.not_when):
-        subject = bindings.get(atom.subject, atom.subject)
-        object_value = bindings.get(atom.object, atom.object)
+        subject = cast(str, bindings.get(atom.subject, atom.subject))
+        object_value = cast(str, bindings.get(atom.object, atom.object) if isinstance(atom.object, str) else atom.object)
+        check_world = atom.world if atom.world is not None else world
         for fact in facts_by_predicate.get(atom.predicate, ()):
-            if world is not None and fact["world"] != world:
+            if fact["polarity"] is not ClaimPolarity.POSITIVE:
+                continue
+            if check_world is not None and fact["world"] != check_world:
                 continue
             if fact["subject"] != subject or fact["object"] != object_value:
                 continue
             if valid.intersection(fact["valid"]) is not None:
                 return None
-        checks.append(RuleAbsence(position, atom.predicate, subject, object_value, scope))
+        checks.append(RuleAbsence(position, atom.predicate, subject, str(object_value), scope))
     return tuple(checks)
 
 
@@ -246,7 +359,7 @@ def run_rules(temporal: TemporalEngine, *,
     existing_derived: dict[ConclusionKey, tuple[ClaimVersion, RunFact | None]] = {}
 
     def conclusion_key(subject: str, predicate: str, object_value: object, claim_world: str) -> ConclusionKey:
-        return subject, predicate, cast(str, object_value), claim_world
+        return subject, predicate, cast(RuleScalar, object_value), claim_world
 
     def union_validity(left: TemporalInterval, right: TemporalInterval) -> TemporalInterval:
         start = min(left.start, right.start)
@@ -261,24 +374,32 @@ def run_rules(temporal: TemporalEngine, *,
             "version_id": version_id,
             "subject": claim.subject,
             "predicate": claim.predicate,
-            "object": cast(str, claim.object),
+            "object": cast(RuleScalar, claim.object),
             "world": claim.world,
             "valid": valid,
+            "polarity": cast(ClaimPolarity, claim.polarity),
+            "object_kind": cast(ClaimObjectKind, claim.object_kind),
         }
         facts.append(fact)
         facts_by_predicate.setdefault(claim.predicate, []).append(fact)
         return fact
 
     has_negation = any(rule.not_when for rule in rules)
-    for version in temporal.history().iter_claims_as_of(
-        valid_time=instant,
-        polarity=ClaimPolarity.POSITIVE,
+    needs_negative, needs_literal, declared_worlds = program_requirements(rules)
+    for version in iter_rule_input_claims(
+        temporal,
+        instant=instant,
+        horizon=horizon,
         world=world,
-        through_commit=horizon,
+        needs_negative=needs_negative,
+        declared_worlds=declared_worlds,
     ):
         claim = version.claim
-        if claim is None or claim.object_kind is not ClaimObjectKind.ENTITY:
+        if claim is None:
             continue
+        if claim.object_kind is not ClaimObjectKind.ENTITY:
+            if not needs_literal or not isinstance(claim.object, (str, int, float, bool)):
+                continue
         engine_derived = (
             claim.agent == RULE_ENGINE_AGENT
             and claim.provenance.get("derived_by") == "gestaltdb.rules"
@@ -304,16 +425,6 @@ def run_rules(temporal: TemporalEngine, *,
     generated_count = 0
     iterations = 0
 
-    def unify(term: str, value: str, bindings: dict[str, str]) -> dict[str, str] | None:
-        if not term.startswith("?"):
-            return bindings if term == value else None
-        current = bindings.get(term, _UNSET)
-        if current is not _UNSET:
-            return bindings if current == value else None
-        updated = dict(bindings)
-        updated[term] = value
-        return updated
-
     for stratum in strata:
         stratum_rules = tuple(
             rule for rule in rules if rule.then.predicate in stratum
@@ -331,17 +442,19 @@ def run_rules(temporal: TemporalEngine, *,
                 )
             next_delta: dict[ConclusionKey, RunOutput] = {}
             for rule in stratum_rules:
+                comp_vars = rule_comparison_vars(rule)
                 rows: list[JoinRow[str]] = [({}, (), None, None, False)]
                 for atom in rule.when:
                     joined: list[JoinRow[str]] = []
                     for bindings, premises, valid, row_world, used_delta in rows:
                         for fact in facts_by_predicate.get(atom.predicate, ()):
-                            if row_world is not None and fact["world"] != row_world:
+                            ok, next_world = atom_accepts_fact(atom, fact, row_world, comp_vars)
+                            if not ok:
                                 continue
-                            subject_bindings = unify(atom.subject, fact["subject"], bindings)
+                            subject_bindings = unify_scalar(atom.subject, fact["subject"], bindings)
                             if subject_bindings is None:
                                 continue
-                            bound = unify(atom.object, fact["object"], subject_bindings)
+                            bound = unify_scalar(atom.object, fact["object"], subject_bindings)
                             if bound is None:
                                 continue
                             intersection = fact["valid"] if valid is None else valid.intersection(fact["valid"])
@@ -351,7 +464,7 @@ def run_rules(temporal: TemporalEngine, *,
                                 bound,
                                 (*premises, fact["version_id"]),
                                 intersection,
-                                fact["world"],
+                                next_world,
                                 used_delta or fact["version_id"] in delta_ids,
                             ))
                     rows = joined
@@ -360,15 +473,30 @@ def run_rules(temporal: TemporalEngine, *,
                 for bindings, premises, valid, row_world, used_delta in rows:
                     if not used_delta:
                         continue
-                    valid, row_world = cast(TemporalInterval, valid), cast(str, row_world)
+                    if rule.where and not all(comp.holds(bindings) for comp in rule.where):
+                        continue
+                    out_world = rule.target_world or rule.then.world or row_world
+                    if out_world is None:
+                        continue
+                    if world is not None and out_world != world:
+                        continue
+                    valid = cast(TemporalInterval, valid)
                     absences = absence_checks(
-                        rule, bindings, valid, row_world, facts_by_predicate, scope
+                        rule, bindings, valid, out_world, facts_by_predicate, scope
                     )
                     if absences is None:
                         continue
-                    subject = bindings.get(rule.then.subject, rule.then.subject)
-                    object_value = bindings.get(rule.then.object, rule.then.object)
-                    key = conclusion_key(subject, rule.then.predicate, object_value, row_world)
+                    subject_raw = bindings.get(rule.then.subject, rule.then.subject)
+                    if not isinstance(subject_raw, str):
+                        continue
+                    object_value = (
+                        bindings.get(rule.then.object, rule.then.object)
+                        if isinstance(rule.then.object, str)
+                        else rule.then.object
+                    )
+                    if rule.then.object_kind is ClaimObjectKind.ENTITY and not isinstance(object_value, str):
+                        continue
+                    key = conclusion_key(subject_raw, rule.then.predicate, object_value, out_world)
                     justification = (rule.version_id, premises, absences)
                     marker = (key, justification)
                     output = outputs.get(key)
@@ -381,11 +509,13 @@ def run_rules(temporal: TemporalEngine, *,
                         output = {
                             "existing": existing,
                             "version_id": version_id,
-                            "subject": subject,
+                            "subject": subject_raw,
                             "predicate": rule.then.predicate,
                             "object": object_value,
-                            "world": row_world,
+                            "world": out_world,
                             "valid": existing.valid if existing is not None else valid,
+                            "polarity": ClaimPolarity.POSITIVE,
+                            "object_kind": rule.then.object_kind,
                             "fact": None if existing_entry is None else existing_entry[1],
                             "justifications": set(),
                         }
@@ -423,6 +553,7 @@ def run_rules(temporal: TemporalEngine, *,
                         output["subject"], output["predicate"], output["object"],
                         ClaimPolarity.POSITIVE, RULE_ENGINE_AGENT,
                         world=output["world"],
+                        object_kind=output["object_kind"],
                         provenance={"derived_by": "gestaltdb.rules"},
                     )
                     output_fact = add_fact(output["version_id"], claim, output["valid"])
@@ -433,7 +564,7 @@ def run_rules(temporal: TemporalEngine, *,
             delta_ids = {fact["version_id"] for fact in added_facts}
 
     writes = []
-    output_order = sorted(outputs)
+    output_order = sorted(outputs, key=lambda item: (item[0], item[1], str(item[2]), item[3]))
     for key in output_order:
         output = outputs[key]
         existing = output["existing"]
@@ -459,6 +590,7 @@ def run_rules(temporal: TemporalEngine, *,
             ClaimPolarity.POSITIVE,
             RULE_ENGINE_AGENT,
             world=output["world"],
+            object_kind=output["object_kind"],
             provenance={
                 "derived_by": "gestaltdb.rules",
                 "justifications": encoded_justifications,
