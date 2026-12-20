@@ -5,19 +5,12 @@ The default is a bounded, read-only, positive-Datalog closure over named entitie
 It needs no embedded backend or solver extra. The existing package initializer
 still loads other GestaltDB subsystems; separate installation is not promised.
 
-The human ontology guide `docs/ontology.rst` begins with standalone classification
-before optional RDF/import contracts. For the binary/typed choice and progressive
-comparison, recursion, scoped absence, aggregation and proof examples, use
-`docs/reasoning-introduction.rst` and `docs/reasoning-typed-tutorial.rst`.
-Stored temporal claim rules are a separate service (`docs/stored-rules.rst`).
-For standalone binary/typed rules without a database, use the packaged `datalog`
-topic and `docs/reasoning-typed-tutorial.rst`; for when-conclusions-hold interval
-closure, use the packaged `temporal_reasoning` topic and `docs/reasoning-temporal.rst`.
-For database and saved-state integration, `docs/reasoning-workflows.rst` routes
-current versus temporal sources, complete closure versus goal answers, explicit
-executor selection, source/state admission, read-only consumers and guarded
-publication. Ordinary extraction and indexed Python remain defaults; optional
-native sources and experimental Polars require explicit supported requests.
+See the [ontology guide](https://mylonasc.github.io/gestaltdb/ontology.html) for
+the complete supported fragment and offline RDF import rules. Use the packaged
+`datalog` and `temporal_reasoning` topics for standalone rules and interval
+closure. [Database integration workflows](https://mylonasc.github.io/gestaltdb/reasoning-workflows.html)
+cover explicit source selection, saved state, and guarded publication. Ordinary
+extraction and indexed Python remain the defaults.
 
 ```python
 from gestaltdb.ontology import Domain, Ontology, SubClassOf, TYPE_PREDICATE, compile_ontology
@@ -36,13 +29,31 @@ assert person in result
 assert not result.explain(person).truncated
 ```
 
-Supported axioms: named subclass/subproperty, named equivalence, domain/range,
-inverse, symmetric and transitive object properties, plus binary property
-chains, left-side class conjunction/disjunction and scoped reflexivity.
-`gestalt-core-v1` is not complete RDFS/OWL-RL. Equality, existential generation,
-datatypes, negation, cardinality, disjointness and automatic query/sampler
-expansion are not included.
-Missing is not false; domain/range infer types, not required-field constraints.
+The named fragment includes subclass/subproperty, equivalence, domain/range,
+inverse, symmetric and transitive properties, left-side class
+conjunction/disjunction, and scoped reflexivity. `PropertyChain` represents
+two links; `PropertyChainN` compiles ordered chains of two to eight links.
+Named `allValuesFrom`, `hasValue`, and `hasSelf` subclass restrictions are also
+supported. Converse classification for value/self requires the explicit
+`ClassifyFromValue` or `ClassifyFromSelf` axiom.
+
+This is not full RDFS or OWL. The compiler does not generate existential
+fillers or accept general anonymous class expressions. Domain/range infer
+types, not required-field constraints; missing input is not false. Offline RDF
+import admits only documented forms and keeps validation constraints and
+identity declarations separate from the compiled rules. Identity resolution is
+report-only by default; opt-in inference creates explicit `SameAs` links rather
+than merging records.
+
+```python
+from gestaltdb.ontology import Ontology, PropertyChainN, compile_ontology
+from gestaltdb.reasoning import DatalogEngine, Fact, ReasoningLimits
+
+schema = Ontology("routes", [PropertyChainN(("step", "step", "step"), "threeHops")])
+facts = [Fact("a", "step", "b"), Fact("b", "step", "c"), Fact("c", "step", "d")]
+result = DatalogEngine().evaluate(compile_ontology(schema).program, facts, limits=ReasoningLimits())
+assert Fact("a", "threeHops", "d") in result
+```
 
 `Variable("x")` is a rule variable; string `"?x"` remains a constant. Logical
 facts are deduplicated. Resource exhaustion raises `ReasoningLimitError`, never

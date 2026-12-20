@@ -121,14 +121,28 @@ New static snapshots persist sorted exact positive-membership triples; temporal 
 
 New snapshots use versioned sparse relation/temporal directories: `row_keys` lists populated endpoint/relation keys and `indptr` addresses those rows. Use `edge_range(key)`, not `indptr[key]`. Loading retains sparse arrays in RAM/memmap and accepts legacy dense snapshots; older library versions reject the new artifact catalogs. This reduces directory memory on sparse heterogeneous graphs, not positive-membership or candidate-buffer memory.
 
-Pass `temporal=TemporalContext.as_of(...)` or `TemporalContext.during(...)` to engine neighbor, multihop, and subgraph sampling. Exact half-open filtering runs before fanout. Windows support `window_policy="overlap"` or `"contained"`; multihop/subgraph traversal also supports `causal_policy="nondecreasing"` and `"nonincreasing"` valid-start ordering. Temporal results expose aligned `edge_version_ids`, `valid_from_us`, `valid_to_us`, and `valid_to_open` arrays. These options require a temporal format-v2 snapshot.
+On a temporal format-v2 snapshot, pass `temporal=TemporalContext.as_of(...)`
+or `TemporalContext.during(...)` to restrict seed draws before sampling:
+`sample_nodes` filters node availability, while `sample_edges` filters
+edge-version validity. Without a temporal filter, time does not restrict
+eligibility. Window filters use `window_policy="overlap"` (the default) or
+`"contained"`; point filters ignore this option. Results are compact IDs, and
+multiple edge versions may share an external ID. See the
+[temporal sampling guide](https://mylonasc.github.io/gestaltdb/sampling-temporal.html).
 
-Temporal snapshots index positive-triple and node-availability intervals for leakage-safe hard negatives. Configure `HardNegativeConfig(temporal_positive_policy="at_positive_time", temporal_candidate_window_days=90)` for example-time rejection and a trailing candidate window. Policies are `"any_time"`, `"at_positive_time"`, and `"window"`; window membership supports overlap or containment. Future candidates require explicit `allow_future_candidates=True`, so direct temporal calls must otherwise provide `positive_times_us` or a `temporal` context. Temporal batches include aligned `positive_time_us`, `negative_time_us`, and deterministic rejection diagnostics. Exhaustion either raises or repeats an accepted negative according to `exhaustion_policy`.
+Neighbor, layer, and subgraph draws also apply the half-open temporal filter
+before fanout. For order across hops, use `sample_multihop` or `sample_subgraph`
+with `causal_policy="nondecreasing"` or `"nonincreasing"` valid-start ordering.
+Walk chronology uses `TemporalWalkPolicy` instead. Temporal neighbor and
+subgraph results include aligned `edge_version_ids`, `valid_from_us`,
+`valid_to_us`, and `valid_to_open` arrays.
+
+Temporal snapshots index positive-triple and node-availability intervals for
+time-aware hard negatives. Configure `HardNegativeConfig(temporal_positive_policy="at_positive_time", temporal_candidate_window_days=90)` for example-time rejection and a trailing candidate window. Policies are `"any_time"`, `"at_positive_time"`, and `"window"`; window membership supports overlap or containment. Future candidates require explicit `allow_future_candidates=True`, so direct temporal calls must otherwise provide `positive_times_us` or a `temporal` context. Filtering positive seeds at a time does not by itself set the negative sampling policy. Temporal batches include aligned `positive_time_us`, `negative_time_us`, and deterministic rejection diagnostics. Exhaustion either raises or repeats an accepted negative according to `exhaustion_policy`.
 - Resolve application IDs with `snapshot.node_int(...)`, `snapshot.edge_int(...)`, and `snapshot.relation_int(...)`. Their plural variants preserve input order.
 - Methods ending in `_external` accept external IDs but still return compact array-native batches; call `to_external(snapshot)` to convert back.
 - Use `to_external(snapshot)` on neighbor, layered, and random-walk batches. Walk padding and restart edge/relation IDs become `None` (`SampledNeighbors.to_external` likewise maps `-1` to `None`).
 - Temporal history may contain multiple rows for one logical edge ID; external edge lookup then raises an ambiguity error. Use compact edge rows instead.
-- Layer and walk calls accept `temporal` and `window_policy`, but do not impose causal ordering across steps. Seed-node/edge draws cover the full snapshot, not a selected time. Use multihop/subgraph APIs for causal policies.
 
 - `SampledSubgraphBatch.senders`, `receivers`, `positives`, and `negatives` use batch-local IDs; map through `node_ids_global` before resolving against the snapshot. Layer results are neighbor blocks, not framework-native bipartite blocks.
 
@@ -258,4 +272,33 @@ with TemporaryDirectory() as tmpdir:
     engine = SamplerEngine.load(snapshot.path, mode="memmap", seed=7)
     sampled = engine.sample_neighbors_external(["drug"], 10, relations=["binds"], strategy="weighted")
     assert sampled.to_external(engine.snapshot)["neighbor_nodes"].tolist() == ["high"]
+```
+
+## Select edge seeds from a temporal snapshot
+
+Requires `gestaltdb[lmdb]`. At the boundary between two half-open validity
+intervals, only the new edge is eligible.
+
+```python
+from tempfile import TemporaryDirectory
+
+from gestaltdb import SamplerEngine, TemporalContext
+from gestaltdb.graphdb import Edge, GraphDB, Node
+from gestaltdb.versioning import NodeVersionWrite
+
+with TemporaryDirectory() as root:
+    with GraphDB.create(f"{root}/graph", backend="lmdb", serializer="json") as graph:
+        graph.temporal.commit_versions([
+            NodeVersionWrite.assertion(Node("old"), (0, 10)),
+            NodeVersionWrite.assertion(Node("new"), (10, 20)),
+        ])
+        graph.temporal.put_edge_version(Edge("e-old", "old", "old", properties={"type": "R"}), valid=(0, 10))
+        graph.temporal.put_edge_version(Edge("e-new", "new", "new", properties={"type": "R"}), valid=(10, 20))
+        snapshot = graph.build_sampler_snapshot(f"{root}/snapshot", temporal=True, time_bucket="none")
+
+    engine = SamplerEngine(snapshot, seed=7)
+    at_boundary = TemporalContext.as_of(10)
+    assert engine.sample_edges(10, temporal=at_boundary).tolist() == [snapshot.edge_int("e-new")]
+    window = TemporalContext.during(10, 20)
+    assert engine.sample_edges(10, temporal=window, window_policy="contained").tolist() == [snapshot.edge_int("e-new")]
 ```

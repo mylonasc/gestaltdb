@@ -100,10 +100,10 @@ def parse_ast(
 def plan(query: str) -> LogicalPlan:
     """Return the logical plan for a supported Cypher query.
 
-    Clause queries plan to the staged operator pipeline, ``UNION`` queries
-    plan each branch independently, and only the sampling procedure call
-    keeps its dedicated source-backed plan. Constraint commands are executed
-    directly and cannot be planned.
+    Clause queries use the staged operator pipeline. ``UNION`` plans its
+    branches independently. The registered ``pg.sample_typed_paths`` and
+    ``kg.entails`` procedures use dedicated plans. Schema commands execute
+    directly and are not planned here.
     """
     canonical = _parse_ast(query)
     if isinstance(canonical, (SampleTypedPathsCall, EntailsCall)):
