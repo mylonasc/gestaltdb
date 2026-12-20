@@ -7,7 +7,7 @@ the adapter never initializes database identity, repairs indexes or publishes.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 import hashlib
 import json
 from types import MappingProxyType
@@ -15,10 +15,17 @@ from typing import Callable, Iterator, Mapping, cast
 
 from ...epistemic import Claim, ClaimObjectKind, ClaimPolarity
 from ...graphdb import GraphDB, _DATABASE_ID_METADATA_KEY
+from ...horizons import (
+    EMPTY_HORIZON_POLICY,
+    HorizonInput,
+    HorizonPolicy,
+    intersect_horizon_policies,
+    resolve_horizon_policy,
+)
 from ...ontology.compiler import CompiledOntology
 from ...readview import GraphReadView, ProvenanceMismatchError, ReadViewProvenance
 from ...temporal import TemporalInstant
-from ...versioning import ClaimVersion, VersionOperation, normalize_version_id
+from ...versioning import ClaimVersion, TemporalVersionError, VersionOperation, normalize_version_id
 from ..engine import DatalogEngine
 from ..extraction import ExtractionRequest
 from ..model import EvaluationResult, Fact, ReasoningError, ReasoningLimitError, ReasoningLimits, _text
@@ -55,16 +62,34 @@ class ClaimSelection:
     agents: tuple[str, ...] | None = None
     sources: tuple[str | None, ...] | None = None
     include_derived: bool = False
+    horizon_policy: HorizonPolicy = EMPTY_HORIZON_POLICY
+    knowledge_horizon: InitVar[HorizonInput | None] = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, knowledge_horizon: HorizonInput | None = None) -> None:
         object.__setattr__(self, "agents", _selection_values(self.agents, "agents"))
         object.__setattr__(self, "sources", _selection_values(self.sources, "sources", allow_none=True))
         if not isinstance(self.include_derived, bool):
             raise ReasoningError("include_derived must be a bool")
+        try:
+            policy = resolve_horizon_policy(
+                horizon_policy=self.horizon_policy,
+                knowledge_horizon=knowledge_horizon,
+            )
+        except TemporalVersionError as exc:
+            raise ReasoningError(str(exc)) from exc
+        object.__setattr__(self, "horizon_policy", policy)
 
     @property
     def policy_id(self) -> str:
-        return _digest(["gestaltdb-claim-selection-v1", self.agents, self.sources, self.include_derived])
+        if self.horizon_policy.is_empty:
+            return _digest(["gestaltdb-claim-selection-v1", self.agents, self.sources, self.include_derived])
+        return _digest([
+            "gestaltdb-claim-selection-v2",
+            self.agents,
+            self.sources,
+            self.include_derived,
+            self.horizon_policy.to_dict(),
+        ])
 
 
 @dataclass(frozen=True)
@@ -239,6 +264,11 @@ class PinnedClaimSource:
         self._time = TemporalInstant(self._provenance.valid_time_us)
         self._pinned = GraphReadView(self._graph, self._provenance)
         self._selection, self._mapping, self._limits = selection, mapping, limits
+        self._effective_horizon = intersect_horizon_policies(
+            self._provenance.horizon_policy,
+            selection.horizon_policy,
+            error_cls=ProvenanceMismatchError,
+        )
         self._agents = None if selection.agents is None else frozenset(selection.agents)
         self._sources = None if selection.sources is None else frozenset(selection.sources)
         self._context = _context(self._provenance, world, ontology_revision, selection, mapping)
@@ -286,9 +316,13 @@ class PinnedClaimSource:
 
         self.verify_source()
         instant = self._time if at is None else at
+        query_kwargs: dict[str, object] = {}
+        if not self._effective_horizon.is_empty:
+            query_kwargs["horizon_policy"] = self._effective_horizon
         iterator = iter(self._pinned.iter_claims_as_of(
             valid_time=instant, world=self.context.world,
             polarity=polarity, object_kind=ClaimObjectKind.ENTITY,
+            **query_kwargs,
         ))
         count = 0
         while True:
@@ -311,6 +345,7 @@ class PinnedClaimSource:
                     or not 0 < version.commit_id <= self._provenance.commit_horizon
                     or not version.valid.contains(instant) or version.logical_id != claim.claim_id
                     or version.operation not in (VersionOperation.ASSERT, VersionOperation.CORRECT)
+                    or not self._effective_horizon.matches(version.horizons)
                     or claim.world != self.context.world or claim.polarity is not polarity
                     or claim.object_kind is not ClaimObjectKind.ENTITY):
                 raise ProvenanceMismatchError("claim falls outside the pinned input context")

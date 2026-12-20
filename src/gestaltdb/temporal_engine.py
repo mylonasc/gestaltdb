@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from .kvstores import KVStore
     from .readview import GraphReadView
 
+from .horizons import HorizonInput, HorizonPolicy
 from .ingestion import IndexMaintenanceMode
 from .versioning import ClaimVersion, EdgeVersion, NodeVersion, TemporalCommit, TemporalOrphanReclaimResult, TemporalOrphanReport, TemporalVersion, TemporalVersionError, canonical_json_bytes
 from .temporal import TemporalInput, TemporalInstant, TemporalIntervalInput
@@ -281,13 +282,19 @@ class TemporalEngine:
         """Return a visible edge version by UUID using the temporal index."""
         return self.history().get_edge_version(version_id, system_time=system_time, through_commit=through_commit)
 
-    def iter_node_versions(self, logical_id: str | None = None, *, system_time: PointInput | None = None, through_commit: int | None = None) -> Iterator[NodeVersion]:
+    def iter_node_versions(self, logical_id: str | None = None, *, system_time: PointInput | None = None, through_commit: int | None = None,
+                           horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> Iterator[NodeVersion]:
         """Iterate node versions, using the logical-history index when filtered."""
-        return self.history().iter_node_versions(logical_id, system_time=system_time, through_commit=through_commit)
+        return self.history().iter_node_versions(
+            logical_id, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
 
-    def iter_edge_versions(self, logical_id: str | None = None, *, system_time: PointInput | None = None, through_commit: int | None = None) -> Iterator[EdgeVersion]:
+    def iter_edge_versions(self, logical_id: str | None = None, *, system_time: PointInput | None = None, through_commit: int | None = None,
+                           horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> Iterator[EdgeVersion]:
         """Iterate edge versions, using the logical-history index when filtered."""
-        return self.history().iter_edge_versions(logical_id, system_time=system_time, through_commit=through_commit)
+        return self.history().iter_edge_versions(
+            logical_id, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
 
     # -- point-in-time selection -------------------------------------------
 
@@ -296,39 +303,49 @@ class TemporalEngine:
         return _temporal_selection.interval_locators(self.reader(), index_name, parts, instant)
 
     @overload
-    def entity_as_of(self, kind: Literal["node"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> NodeVersion | None: ...
+    def entity_as_of(self, kind: Literal["node"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None, horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> NodeVersion | None: ...
     @overload
-    def entity_as_of(self, kind: Literal["edge"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> EdgeVersion | None: ...
+    def entity_as_of(self, kind: Literal["edge"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None, horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> EdgeVersion | None: ...
     @overload
-    def entity_as_of(self, kind: Literal["claim"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> ClaimVersion | None: ...
+    def entity_as_of(self, kind: Literal["claim"], logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None, horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> ClaimVersion | None: ...
     @overload
-    def entity_as_of(self, kind: str, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> TemporalVersion | None: ...
-    def entity_as_of(self, kind: str, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> TemporalVersion | None:
+    def entity_as_of(self, kind: str, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None, horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> TemporalVersion | None: ...
+    def entity_as_of(self, kind: str, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None,
+                     horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> TemporalVersion | None:
         """Resolve one logical node/edge/claim version at a valid time."""
         return self.history(hydrate=hydrate).entity_as_of(
-            kind, logical_id, valid_time=valid_time, system_time=system_time, through_commit=through_commit)
+            kind, logical_id, valid_time=valid_time, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
 
-    def get_node_as_of(self, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> NodeVersion | None:
+    def get_node_as_of(self, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None,
+                       horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> NodeVersion | None:
         """Resolve a logical node at valid time and an optional system horizon."""
         return self.history(hydrate=hydrate).get_node_as_of(
-            logical_id, valid_time=valid_time, system_time=system_time, through_commit=through_commit)
+            logical_id, valid_time=valid_time, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
 
-    def get_edge_as_of(self, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> EdgeVersion | None:
+    def get_edge_as_of(self, logical_id: str, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None,
+                       horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> EdgeVersion | None:
         """Resolve a logical edge at valid time and an optional system horizon."""
         return self.history(hydrate=hydrate).get_edge_as_of(
-            logical_id, valid_time=valid_time, system_time=system_time, through_commit=through_commit)
+            logical_id, valid_time=valid_time, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
 
-    def iter_nodes_as_of(self, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None) -> Iterator[NodeVersion]:
+    def iter_nodes_as_of(self, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None, hydrate: Hydrator | None = None,
+                         horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> Iterator[NodeVersion]:
         """Iterate node versions visible at one valid and system-time point."""
         return self.history(hydrate=hydrate).iter_nodes_as_of(
-            valid_time=valid_time, system_time=system_time, through_commit=through_commit)
+            valid_time=valid_time, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
 
     def iter_edges_as_of(self, *, valid_time: PointInput, system_time: PointInput | None = None, through_commit: int | None = None,
-                         edge_type: str | None = None, direction: str = "out", source: str | None = None, target: str | None = None, hydrate: Hydrator | None = None) -> Iterator[EdgeVersion]:
+                         edge_type: str | None = None, direction: str = "out", source: str | None = None, target: str | None = None, hydrate: Hydrator | None = None,
+                         horizon_policy: HorizonPolicy | None = None, knowledge_horizon: HorizonInput | None = None) -> Iterator[EdgeVersion]:
         """Iterate endpoint edges visible at valid time and a system horizon."""
         return self.history(hydrate=hydrate).iter_edges_as_of(
             valid_time=valid_time, system_time=system_time, through_commit=through_commit,
-            edge_type=edge_type, direction=direction, source=source, target=target)
+            edge_type=edge_type, direction=direction, source=source, target=target,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
 
     # -- commit writes ------------------------------------------------------
 
@@ -379,49 +396,61 @@ class TemporalEngine:
 
     # -- versioned entity and claim writes -----------------------------------
 
-    def put_node_version(self, node: Node, *, valid: TemporalIntervalInput, version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> NodeVersion:
+    def put_node_version(self, node: Node, *, valid: TemporalIntervalInput, version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                         horizons: Mapping[str, HorizonInput] | None = None, knowledge_time: HorizonInput | None = None) -> NodeVersion:
         """Append an immutable node assertion without changing the current graph."""
         return _temporal_entity_writes.put_node_version(
             self.commit_versions, node, valid=valid, version_id=version_id,
-            metadata=metadata, index_mode=index_mode)
+            metadata=metadata, index_mode=index_mode,
+            horizons=horizons, knowledge_time=knowledge_time)
 
-    def put_edge_version(self, edge: Edge, *, valid: TemporalIntervalInput, version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> EdgeVersion:
+    def put_edge_version(self, edge: Edge, *, valid: TemporalIntervalInput, version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                         horizons: Mapping[str, HorizonInput] | None = None, knowledge_time: HorizonInput | None = None) -> EdgeVersion:
         """Append an immutable edge assertion without changing the current graph."""
         return _temporal_entity_writes.put_edge_version(
             self.commit_versions, edge, valid=valid, version_id=version_id,
-            metadata=metadata, index_mode=index_mode)
+            metadata=metadata, index_mode=index_mode,
+            horizons=horizons, knowledge_time=knowledge_time)
 
     def correct_node_version(self, node: Node, *, supersedes_version_id: str, valid: TemporalIntervalInput | None = None,
-                             version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> NodeVersion:
+                             version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                             horizons: Mapping[str, HorizonInput] | None = None, knowledge_time: HorizonInput | None = None) -> NodeVersion:
         """Append a corrected node payload while preserving the superseded version."""
         return _temporal_entity_writes.correct_node_version(
             self.commit_versions, node, supersedes_version_id=supersedes_version_id,
-            valid=valid, version_id=version_id, metadata=metadata, index_mode=index_mode)
+            valid=valid, version_id=version_id, metadata=metadata, index_mode=index_mode,
+            horizons=horizons, knowledge_time=knowledge_time)
 
     def correct_edge_version(self, edge: Edge, *, supersedes_version_id: str, valid: TemporalIntervalInput | None = None,
-                             version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> EdgeVersion:
+                             version_id: str | None = None, metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                             horizons: Mapping[str, HorizonInput] | None = None, knowledge_time: HorizonInput | None = None) -> EdgeVersion:
         """Append a corrected edge payload while preserving the superseded version."""
         return _temporal_entity_writes.correct_edge_version(
             self.commit_versions, edge, supersedes_version_id=supersedes_version_id,
-            valid=valid, version_id=version_id, metadata=metadata, index_mode=index_mode)
+            valid=valid, version_id=version_id, metadata=metadata, index_mode=index_mode,
+            horizons=horizons, knowledge_time=knowledge_time)
 
     def retract_node_version(self, logical_id: str, *, valid: TemporalIntervalInput | None = None, valid_from: TemporalInput | None = None,
                              supersedes_version_id: str | None = None, reason: str | None = None, version_id: str | None = None,
-                             metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> NodeVersion:
+                             metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                             horizons: Mapping[str, HorizonInput] | None = None, knowledge_time: HorizonInput | None = None) -> NodeVersion:
         """Append a node retraction over an explicit or inherited interval."""
         return _temporal_entity_writes.retract_node_version(
             self.commit_versions, logical_id, valid=valid, valid_from=valid_from,
             supersedes_version_id=supersedes_version_id, reason=reason,
-            version_id=version_id, metadata=metadata, index_mode=index_mode)
+            version_id=version_id, metadata=metadata, index_mode=index_mode,
+            horizons=horizons, knowledge_time=knowledge_time)
 
     def retract_edge_version(self, logical_id: str, *, valid: TemporalIntervalInput | None = None, valid_from: TemporalInput | None = None,
                              supersedes_version_id: str | None = None, reason: str | None = None, version_id: str | None = None,
-                             metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain") -> EdgeVersion:
+                             metadata: Mapping[str, object] | None = None, index_mode: str | IndexMaintenanceMode = "maintain",
+                             horizons: Mapping[str, HorizonInput] | None = None, knowledge_time: HorizonInput | None = None) -> EdgeVersion:
         """Append an edge retraction over an explicit or inherited interval."""
         return _temporal_entity_writes.retract_edge_version(
             self.commit_versions, logical_id, valid=valid, valid_from=valid_from,
             supersedes_version_id=supersedes_version_id, reason=reason,
-            version_id=version_id, metadata=metadata, index_mode=index_mode)
+            version_id=version_id, metadata=metadata, index_mode=index_mode,
+            horizons=horizons, knowledge_time=knowledge_time)
 
     def migrate_time_indexed_edges(self, *, delete_legacy: bool = False, metadata: Mapping[str, object] | None = None,
                                    index_mode: str | IndexMaintenanceMode = "maintain", delete_current_edge: Callable[[bytes], None] | None = None) -> tuple[EdgeVersion, ...]:
@@ -538,7 +567,9 @@ class TemporalEngine:
 
     @contextmanager
     def open_read_view(self, graph: TemporalReadSource, *, manifest: Mapping[str, Any], database_id: str, valid_time: PointInput,
-                       system_time: PointInput | None = None, through_commit: int | None = None) -> Iterator[GraphReadView]:
+                       system_time: PointInput | None = None, through_commit: int | None = None,
+                       horizon_policy: HorizonPolicy | None = None,
+                       knowledge_horizon: HorizonInput | None = None) -> Iterator[GraphReadView]:
         """Yield a temporal read view pinned to one visible commit horizon.
 
         ``graph`` is the read source handle, ``manifest`` and ``database_id``
@@ -570,4 +601,5 @@ class TemporalEngine:
         """
         yield from _temporal_reads.open_temporal_view(
             graph, self.reader(), manifest=manifest, database_id=database_id,
-            valid_time=valid_time, system_time=system_time, through_commit=through_commit)
+            valid_time=valid_time, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)

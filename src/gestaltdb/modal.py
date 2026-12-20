@@ -373,7 +373,7 @@ def evaluate_modal(
         return result
 
     value = evaluate(formula, world, 0)
-    explanation = {
+    explanation: dict[str, object] = {
         "status": _status(value).value,
         "world": world,
         "validTime": view.valid_time.epoch_microseconds,
@@ -383,6 +383,9 @@ def evaluate_modal(
         "maxStates": max_states,
         "evaluation": value.explanation,
     }
+    horizon_policy = getattr(view, "horizon_policy", None)
+    if horizon_policy is not None and not horizon_policy.is_empty:
+        explanation["horizonPolicy"] = horizon_policy.to_dict()
     return ModalEntailmentResult(_status(value), _confidence(value), explanation)
 
 

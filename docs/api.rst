@@ -55,6 +55,13 @@ Temporal Version History
    :members:
    :show-inheritance:
 
+Named Ordered Horizons
+----------------------
+
+.. automodule:: gestaltdb.horizons
+   :members:
+   :show-inheritance:
+
 Epistemic Claims
 ----------------
 

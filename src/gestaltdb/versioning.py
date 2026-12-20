@@ -10,7 +10,7 @@ import hashlib
 import json
 import struct
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Iterable, Mapping, Optional, Tuple, Union
@@ -20,6 +20,10 @@ from .temporal import TemporalInput, TemporalInstant, TemporalInterval, Temporal
 if TYPE_CHECKING:
     from .epistemic import Claim
     from .graphdb import Edge, Node
+    from .horizons import HorizonInput, HorizonValue
+
+
+_EMPTY_HORIZONS: Mapping[str, "HorizonValue"] = MappingProxyType({})
 
 
 _ENVELOPE_MAGIC = b"GTV1"
@@ -119,6 +123,12 @@ class TemporalVersionMetadata:
     payload_hash: str
     supersedes_version_id: Optional[str] = None
     reason: Optional[str] = None
+    horizons: Mapping[str, "HorizonValue"] = field(default_factory=lambda: _EMPTY_HORIZONS)
+
+    @property
+    def knowledge_time(self) -> Optional["HorizonValue"]:
+        """Return the ``knowledge_time`` horizon coordinate, if present."""
+        return self.horizons.get("knowledge_time")
 
 
 @dataclass(frozen=True)
@@ -186,6 +196,17 @@ class TemporalOrphanReclaimResult:
     indexes_rebuilt: bool
 
 
+def _resolve_write_horizons(
+    horizons: Mapping[str, "HorizonInput"] | None,
+    knowledge_time: Optional["HorizonInput"],
+) -> Optional[Mapping[str, "HorizonValue"]]:
+    if horizons is None and knowledge_time is None:
+        return None
+    from .horizons import resolve_horizons_input
+
+    return resolve_horizons_input(horizons=horizons, knowledge_time=knowledge_time)
+
+
 @dataclass(frozen=True)
 class NodeVersionWrite:
     """Validated input describing a node-version operation."""
@@ -197,20 +218,37 @@ class NodeVersionWrite:
     version_id: Optional[str] = None
     supersedes_version_id: Optional[str] = None
     reason: Optional[str] = None
+    horizons: Optional[Mapping[str, "HorizonValue"]] = None
 
     @classmethod
-    def assertion(cls, node: "Node", valid: TemporalIntervalInput, *, version_id: str | None = None) -> "NodeVersionWrite":
+    def assertion(
+        cls,
+        node: "Node",
+        valid: TemporalIntervalInput,
+        *,
+        version_id: str | None = None,
+        horizons: Mapping[str, "HorizonInput"] | None = None,
+        knowledge_time: Optional["HorizonInput"] = None,
+    ) -> "NodeVersionWrite":
         return cls(
             VersionOperation.ASSERT,
             normalize_logical_id(node.get_id),
             normalize_temporal_interval(valid),
             node=node,
             version_id=version_id,
+            horizons=_resolve_write_horizons(horizons, knowledge_time),
         )
 
     @classmethod
     def correction(
-        cls, node: "Node", *, supersedes_version_id: str, valid: TemporalIntervalInput | None = None, version_id: str | None = None
+        cls,
+        node: "Node",
+        *,
+        supersedes_version_id: str,
+        valid: TemporalIntervalInput | None = None,
+        version_id: str | None = None,
+        horizons: Mapping[str, "HorizonInput"] | None = None,
+        knowledge_time: Optional["HorizonInput"] = None,
     ) -> "NodeVersionWrite":
         return cls(
             VersionOperation.CORRECT,
@@ -219,6 +257,7 @@ class NodeVersionWrite:
             node=node,
             version_id=version_id,
             supersedes_version_id=normalize_version_id(supersedes_version_id),
+            horizons=_resolve_write_horizons(horizons, knowledge_time),
         )
 
     @classmethod
@@ -231,6 +270,8 @@ class NodeVersionWrite:
         supersedes_version_id: str | None = None,
         reason: str | None = None,
         version_id: str | None = None,
+        horizons: Mapping[str, "HorizonInput"] | None = None,
+        knowledge_time: Optional["HorizonInput"] = None,
     ) -> "NodeVersionWrite":
         return cls(
             VersionOperation.RETRACT,
@@ -241,6 +282,7 @@ class NodeVersionWrite:
                 None if supersedes_version_id is None else normalize_version_id(supersedes_version_id)
             ),
             reason=_normalize_reason(reason),
+            horizons=_resolve_write_horizons(horizons, knowledge_time),
         )
 
 
@@ -255,20 +297,37 @@ class EdgeVersionWrite:
     version_id: Optional[str] = None
     supersedes_version_id: Optional[str] = None
     reason: Optional[str] = None
+    horizons: Optional[Mapping[str, "HorizonValue"]] = None
 
     @classmethod
-    def assertion(cls, edge: "Edge", valid: TemporalIntervalInput, *, version_id: str | None = None) -> "EdgeVersionWrite":
+    def assertion(
+        cls,
+        edge: "Edge",
+        valid: TemporalIntervalInput,
+        *,
+        version_id: str | None = None,
+        horizons: Mapping[str, "HorizonInput"] | None = None,
+        knowledge_time: Optional["HorizonInput"] = None,
+    ) -> "EdgeVersionWrite":
         return cls(
             VersionOperation.ASSERT,
             normalize_logical_id(edge.get_id),
             normalize_temporal_interval(valid),
             edge=edge,
             version_id=version_id,
+            horizons=_resolve_write_horizons(horizons, knowledge_time),
         )
 
     @classmethod
     def correction(
-        cls, edge: "Edge", *, supersedes_version_id: str, valid: TemporalIntervalInput | None = None, version_id: str | None = None
+        cls,
+        edge: "Edge",
+        *,
+        supersedes_version_id: str,
+        valid: TemporalIntervalInput | None = None,
+        version_id: str | None = None,
+        horizons: Mapping[str, "HorizonInput"] | None = None,
+        knowledge_time: Optional["HorizonInput"] = None,
     ) -> "EdgeVersionWrite":
         return cls(
             VersionOperation.CORRECT,
@@ -277,6 +336,7 @@ class EdgeVersionWrite:
             edge=edge,
             version_id=version_id,
             supersedes_version_id=normalize_version_id(supersedes_version_id),
+            horizons=_resolve_write_horizons(horizons, knowledge_time),
         )
 
     @classmethod
@@ -289,6 +349,8 @@ class EdgeVersionWrite:
         supersedes_version_id: str | None = None,
         reason: str | None = None,
         version_id: str | None = None,
+        horizons: Mapping[str, "HorizonInput"] | None = None,
+        knowledge_time: Optional["HorizonInput"] = None,
     ) -> "EdgeVersionWrite":
         return cls(
             VersionOperation.RETRACT,
@@ -299,6 +361,7 @@ class EdgeVersionWrite:
                 None if supersedes_version_id is None else normalize_version_id(supersedes_version_id)
             ),
             reason=_normalize_reason(reason),
+            horizons=_resolve_write_horizons(horizons, knowledge_time),
         )
 
 
@@ -313,20 +376,37 @@ class ClaimVersionWrite:
     version_id: Optional[str] = None
     supersedes_version_id: Optional[str] = None
     reason: Optional[str] = None
+    horizons: Optional[Mapping[str, "HorizonValue"]] = None
 
     @classmethod
-    def assertion(cls, claim: "Claim", valid: TemporalIntervalInput, *, version_id: str | None = None) -> "ClaimVersionWrite":
+    def assertion(
+        cls,
+        claim: "Claim",
+        valid: TemporalIntervalInput,
+        *,
+        version_id: str | None = None,
+        horizons: Mapping[str, "HorizonInput"] | None = None,
+        knowledge_time: Optional["HorizonInput"] = None,
+    ) -> "ClaimVersionWrite":
         return cls(
             VersionOperation.ASSERT,
             normalize_logical_id(claim.claim_id),
             normalize_temporal_interval(valid),
             claim=claim,
             version_id=version_id,
+            horizons=_resolve_write_horizons(horizons, knowledge_time),
         )
 
     @classmethod
     def correction(
-        cls, claim: "Claim", *, supersedes_version_id: str, valid: TemporalIntervalInput | None = None, version_id: str | None = None
+        cls,
+        claim: "Claim",
+        *,
+        supersedes_version_id: str,
+        valid: TemporalIntervalInput | None = None,
+        version_id: str | None = None,
+        horizons: Mapping[str, "HorizonInput"] | None = None,
+        knowledge_time: Optional["HorizonInput"] = None,
     ) -> "ClaimVersionWrite":
         return cls(
             VersionOperation.CORRECT,
@@ -335,6 +415,7 @@ class ClaimVersionWrite:
             claim=claim,
             version_id=version_id,
             supersedes_version_id=normalize_version_id(supersedes_version_id),
+            horizons=_resolve_write_horizons(horizons, knowledge_time),
         )
 
     @classmethod
@@ -347,6 +428,8 @@ class ClaimVersionWrite:
         supersedes_version_id: str | None = None,
         reason: str | None = None,
         version_id: str | None = None,
+        horizons: Mapping[str, "HorizonInput"] | None = None,
+        knowledge_time: Optional["HorizonInput"] = None,
     ) -> "ClaimVersionWrite":
         return cls(
             VersionOperation.RETRACT,
@@ -357,6 +440,7 @@ class ClaimVersionWrite:
                 None if supersedes_version_id is None else normalize_version_id(supersedes_version_id)
             ),
             reason=_normalize_reason(reason),
+            horizons=_resolve_write_horizons(horizons, knowledge_time),
         )
 
 
