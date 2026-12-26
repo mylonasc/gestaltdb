@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.18.2 — Temporal read performance
+
+- Reuse one successful temporal index visibility check within each verifiable
+  LMDB or transactional PyRex read snapshot (#621). Fresh snapshots validate
+  independently; live handles and write transactions retain the full checks.
+- Avoid copying entity payloads when resolving a system horizon or opening a
+  temporal view (#622). Public reads still return detached, editable node and
+  edge payloads. No public API or storage format changed.
+- Added benchmark probes for publication, decode attribution, and fixed-size
+  temporal lookups across growing histories. Write-admission scans for new
+  version IDs remain tracked separately in #627.
+
 ## 0.18.1 — Temporal-epistemic KG horizons, composed reasoning, and facets
 
 - Added named ordered version horizons and `knowledge_time` (#613): version

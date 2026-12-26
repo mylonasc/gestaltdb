@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import gestaltdb.graphdb as graphdb_module
+from gestaltdb._graph.temporal_reads import TemporalReader
 from gestaltdb.graphdb import Edge, GraphDB, Node
 from gestaltdb.readview import ProvenanceMismatchError, ReadViewProvenance
 from gestaltdb.sampling import HardNegativeConfig, SamplerEngine, SamplerSnapshot
@@ -91,6 +92,26 @@ def test_provenance_is_deterministic_json_and_detects_tampering(managed_graph):
         tampered["commit_horizon"] = 0
         with pytest.raises(ProvenanceMismatchError, match="token mismatch"):
             ReadViewProvenance.from_dict(tampered)
+
+
+def test_temporal_view_setup_does_not_copy_payloads(managed_graph, monkeypatch):
+    graph, _ = managed_graph
+    first = _populate_history(graph)
+
+    def unexpected_copy(_version):
+        pytest.fail("view setup should not copy entity payloads for provenance")
+
+    with monkeypatch.context() as setup:
+        setup.setattr(TemporalReader, "copy_payload", staticmethod(unexpected_copy))
+        with graph.temporal.open_read_view(
+            graph, manifest=graph.manifest, database_id=graph.database_id,
+            valid_time="2024-06-01T00:00:00Z", through_commit=first.commit_id,
+        ) as view:
+            provenance = view.provenance
+
+    assert provenance.commit_horizon == first.commit_id
+    assert provenance.commit_system_time_us == first.system_time.epoch_microseconds
+    provenance.verify_source(graph)
 
 
 def test_read_view_keeps_captured_horizon(managed_graph):

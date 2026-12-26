@@ -128,10 +128,7 @@ def entity_as_of(reader: TemporalReader, kind: str, logical_id: str, *, valid_ti
     instant = normalize_temporal_instant(valid_time)
     policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
-    _temporal_indexes.ensure_temporal_indexes(
-        reader.store, reader.state_key, reader.stale_key, horizon,
-        require_horizons=bool(policy.bounds),
-    )
+    reader.ensure_indexes(horizon, require_horizons=bool(policy.bounds))
     allowed = _horizon_allowed_locators(reader, policy) if _allowed_locators is None else _allowed_locators
     kind_bytes = {"node": b"n", "edge": b"e", "claim": b"c"}[kind]
     locators = interval_locators(reader,
@@ -168,10 +165,7 @@ def iter_nodes_as_of(reader: TemporalReader, *, valid_time: PointInput, system_t
     instant = normalize_temporal_instant(valid_time)
     policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
-    _temporal_indexes.ensure_temporal_indexes(
-        reader.store, reader.state_key, reader.stale_key, horizon,
-        require_horizons=bool(policy.bounds),
-    )
+    reader.ensure_indexes(horizon, require_horizons=bool(policy.bounds))
     allowed = _horizon_allowed_locators(reader, policy)
     logical_ids = set()
     for locator in interval_locators(reader,
@@ -210,10 +204,7 @@ def iter_edges_as_of(reader: TemporalReader, *, edge_type: str | None = None, di
         raise ValueError("edge_type must be a non-empty string or None")
     policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
     horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
-    _temporal_indexes.ensure_temporal_indexes(
-        reader.store, reader.state_key, reader.stale_key, horizon,
-        require_horizons=bool(policy.bounds),
-    )
+    reader.ensure_indexes(horizon, require_horizons=bool(policy.bounds))
     allowed = _horizon_allowed_locators(reader, policy)
     node_id = source if direction == "out" else target
     if edge_type is None:
@@ -288,10 +279,7 @@ def iter_claims_as_of(
     horizon = reader.system_horizon(
         system_time=system_time, through_commit=through_commit
     )
-    _temporal_indexes.ensure_temporal_indexes(
-        reader.store, reader.state_key, reader.stale_key, horizon,
-        require_horizons=bool(policy.bounds),
-    )
+    reader.ensure_indexes(horizon, require_horizons=bool(policy.bounds))
     allowed = _horizon_allowed_locators(reader, policy)
     if statement_id is not None:
         digest = statement_id.removeprefix("statement:") if isinstance(statement_id, str) else ""
@@ -505,10 +493,7 @@ def _iter_versions_by_logical_id(
 ) -> Iterator[VersionT]:
     logical_id = normalize_logical_id(logical_id)
     horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
-    _temporal_indexes.ensure_temporal_indexes(
-        reader.store, reader.state_key, reader.stale_key, horizon,
-        require_horizons=bool(policy.bounds),
-    )
+    reader.ensure_indexes(horizon, require_horizons=bool(policy.bounds))
     allowed = _horizon_allowed_locators(reader, policy)
     if allowed is not None and not allowed:
         return
@@ -541,10 +526,7 @@ def _iter_all_versions(
 ) -> Iterator[VersionT]:
     horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
     if policy.bounds and policy.missing == "exclude":
-        _temporal_indexes.ensure_temporal_indexes(
-            reader.store, reader.state_key, reader.stale_key, horizon,
-            require_horizons=True,
-        )
+        reader.ensure_indexes(horizon, require_horizons=True)
         allowed = _horizon_allowed_locators(reader, policy)
         if not allowed:
             return
