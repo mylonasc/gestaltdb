@@ -4,9 +4,10 @@ import copy
 
 import pytest
 
+from gestaltdb._graph.temporal_reads import TemporalReader
 from gestaltdb.graphdb import Edge, GraphDB, Node
 from gestaltdb.serializers import JSONSerializer
-from gestaltdb.versioning import TemporalCorruptionError
+from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError
 from tests.test_temporal_as_of import _MetadataStore
 
 
@@ -33,6 +34,31 @@ def test_public_commit_and_version_payloads_are_detached(graph):
     graph.temporal.get_temporal_commit(edge.commit_id).versions[0].edge.properties["nested"].append(9)
     graph.temporal.get_edge_version(edge.version_id).edge.properties["nested"].append(8)
     assert graph.temporal.get_edge_version(edge.version_id).edge.properties == {"nested": [2]}
+
+
+def test_horizon_resolution_only_copies_payloads_returned_to_the_caller(graph, monkeypatch):
+    first = graph.temporal.put_node_version(Node("a", properties={"nested": [1]}), valid=(0, 10))
+    latest = graph.temporal.commit_versions([
+        NodeVersionWrite.assertion(Node(f"other-{i}"), (0, 10)) for i in range(8)
+    ])
+    copied = []
+    copy_payload = TemporalReader.copy_payload
+
+    def count_copy(version):
+        copied.append(version.version_id)
+        return copy_payload(version)
+
+    monkeypatch.setattr(TemporalReader, "copy_payload", staticmethod(count_copy))
+    assert graph.temporal.system_horizon() == latest.commit_id
+    assert graph.temporal.system_horizon(through_commit=first.commit_id) == first.commit_id
+    assert graph.temporal.system_horizon(system_time=first.system_time) == first.commit_id
+    assert list(graph.temporal.iter_node_versions("missing")) == []
+    assert copied == []
+
+    result, = graph.temporal.iter_node_versions("a")
+    assert result.version_id == first.version_id
+    assert result.node.properties == {"nested": [1]}
+    assert copied == [first.version_id]
 
 
 def test_warm_cache_rechecks_record_and_marker(graph):

@@ -71,9 +71,121 @@ and recorded results. This warmed-hit probe does not measure cold-cache IO,
 Cypher, ingestion or concurrent throughput, and correctness tests impose no
 wall-clock performance threshold.
 
+### Synirmos temporal publication regression probe
+
+[`temporal_publication_probe.py`](temporal_publication_probe.py) runs just the
+publication phase of Synirmos's `scripts/benchmark_reads.py` (Synirmos #89).
+Use a Synirmos checkout with that script and its normal LMDB-enabled Python
+environment. Point `BASELINE` at a clean GestaltDB checkout or source archive
+(for v0.18.1, `2c4b7aa`) and run from the candidate GestaltDB checkout:
+
+```bash
+probe=("$SYNIRMOS/.venv/bin/python" benchmarks/temporal_publication_probe.py
+       --synirmos "$SYNIRMOS" --baseline "$BASELINE" --candidate "$PWD"
+       --scratch /tmp/opencode)
+"${probe[@]}" --pairs 3 > publication-plain.json
+"${probe[@]}" --pairs 2 --sentences 75 --mode spans > publication-spans.json
+"${probe[@]}" --pairs 1 --sentences 25 --mode cprofile \
+    --profile-dir /tmp/opencode/temporal-publication-prof > publication-profile.json
+```
+
+- **Plain** uses Synirmos's original publication timer and also reports worker
+  wall and thread CPU time around the whole workload. It alternates baseline
+  and candidate across fresh processes and databases and checks that the
+  corpus and runtime match. Keep both builds on the same filesystem with no
+  competing benchmarks. `paired_deltas_s` is candidate minus baseline, so
+  positive means slower. Use `--sentences 8 --pairs 1` for a smoke run.
+- **Spans** attaches temporary wrappers to the actual Synirmos writer and
+  staging store, GestaltDB temporal internals, and LMDB transaction commits.
+  Read the call counts alongside CPU and wall time. Staging row validation,
+  destination admission, visibility checks, copies, sequence `fsync`, staging
+  `fsync`, and LMDB commit are separate measurements. Spans include nested
+  work and must not be added together. Wall minus thread CPU time includes
+  scheduler waits; it is not a direct measure of disk latency.
+- **cProfile** writes thread-CPU call graphs. Open a `.prof` file with
+  `python -m pstats FILE`; start with `sort cumulative` and `stats 25`, then use
+  `callers` to find the source of an expensive call. Profiled wall time is not
+  comparable to plain wall time. Use the profile to identify work and rerun
+  plain mode to verify its impact.
+
+Nothing changes the durability settings or skips validation. An optional
+matched run on a RAM-backed filesystem (e.g. `--scratch /dev/shm` on Linux)
+can help distinguish storage waits from CPU work but is not representative of
+durable production writes. For a suspected slowdown, first see whether it
+survives reversing run order; then check whether it is in CPU time or waits
+and whether the operation counts changed. All databases and staging files are
+disposable.
+
+**Investigation run (2026-12-26).** With Synirmos `bd69703`, the first
+full-benchmark comparison suggested a 4.49 s publication slowdown. The
+publication-only probe on ext4, pinned to one CPU, did not reproduce it:
+150-chunk baseline → candidate was 41.648 → 39.848 s in baseline-first order
+and 42.011 → 40.233 s in candidate-first order. Mean worker thread CPU time
+fell from 40.56 to 38.83 s, accounting for nearly all the improvement.
+
+At 75 chunks the instrumented runs still did 98,716 native envelope decodes
+and 8,625 Synirmos staging-row validations on both builds. Calls to
+`copy_payload` fell from 22,000 to 17,936. Commit and sync counts did not
+change. Staging rereads the complete ledger from `stage`, `review`, and
+`find`; temporal commit validation and staging rereads were much larger costs
+than visibility checks on this write workload. Neither the original cause
+of the one-off 4.49 s delta nor performance on other workloads can be inferred
+from these runs.
+
+### Where publication repeatedly decodes history
+
+Use `decode` mode to count distinct and repeated envelopes by call path on the
+Synirmos workload. The native lookup probe needs only GestaltDB and LMDB:
+
+```bash
+"${probe[@]}" --pairs 1 --sentences 75 --mode decode > publication-decodes.json
+python benchmarks/temporal_lookup_scaling.py --scratch /tmp/opencode > lookup-scaling.json
+```
+
+`decode` traces one disposable database per worker, counts a decoded envelope
+by commit and ordinal, and records the original lookup results. It saves no
+payloads; use it for work counts, not wall-clock comparisons. The native
+probe sweeps commit count separately from versions per commit. It keeps one
+version in the target's history and times only the lookup in each already-open
+LMDB writer transaction, separately from the traced run. Its same-transaction
+control shows whether the bounded decode cache saves decoding on a repeat;
+even when it does, the miss path still visits the entire prefix.
+
+**Diagnosis:** In Synirmos `bd69703`, writer `_fresh` batch-checks incoming
+version IDs for retries. A miss in the derived version index does not prove
+absence: GestaltDB `TemporalReader._get_versions_through_batch` scans the
+canonical commit prefix to distinguish a new ID from an omitted index entry.
+It does one scan per batch, not per ID. All 609 queried IDs in the 75-chunk
+trace were new. On both builds, that path accounted for **80,026 / 98,716**
+envelope decodes. On the 150-chunk candidate it accounted for
+**317,767 / 359,275**; 303 batches visited 46,056 historical commits in total.
+Separate write transactions get separate decode caches.
+
+On the native probe (small JSON payloads, RAM-backed scratch), a single miss
+in a fresh transaction decoded 32 → 1,024 envelopes and went from about
+1.2 → 65 ms median as unrelated history grew from 32 to 1,024 one-version
+commits. At a fixed 128 commits, going from 1 to 64 versions per commit
+increased miss work from 128 to 8,192 decodes. A batch of four misses, or a
+batch with both a hit and a miss, still does one prefix scan. The secondary
+application cost is endpoint audit loading: 76 full reads of one 224-version
+commit added 17,024 decodes at 75 chunks. The native `history_then_audit`
+control also shows that loading the commit for metadata after history lookup
+adds another decode of that commit. The two reads request different
+supersession-validation modes, which use separate native cache entries.
+
+Do not replace a missing locator with an authoritative “not found.” The
+omitted-locator test in `tests/test_temporal_batched_resolution.py` requires
+fail-closed behavior. A useful first change to benchmark is amortizing new-ID
+admission across larger compatible batches, with unchanged retry and
+publication semantics. Evaluate any new durable lookup structure separately
+against omission, rebuild, recovery, and write-amplification tests. A
+metadata-only audit handoff is a separate, smaller optimization.
+
+### Benchmark entry points
+
 You can run benchmarks in two ways:
 
-### 1. Unified CLI (`python -m benchmarks`)
+#### 1. Unified CLI (`python -m benchmarks`)
 
 The suite provides a single CLI entry point with command discovery:
 
@@ -109,7 +221,7 @@ latencies. Larger persistent-legacy matrices can be expensive: start small.
 See [ontology methodology and decision](../docs/ontology-benchmarks.rst) for
 committed measurements, non-equivalent costs, and the v1 backend decision.
 
-### 2. Standalone Scripts
+#### 2. Standalone Scripts
 
 Each benchmark script is also directly runnable:
 
