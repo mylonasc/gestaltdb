@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Sequence, cast
 
@@ -32,6 +33,7 @@ from .temporal_sequence import read_temporal_sequence
 from .temporal_types import ExactEntry, IndexState, IndexWriter, RangeEntry
 from ..epistemic import ClaimObjectKind, ClaimPolarity
 from ..horizons import encode_horizon_value
+from ..kvstores import LMDBReadSnapshotStore, PyRexReadSnapshotStore
 
 INDEX_STATE_KEY = b"temporal:indexes:v1:state"
 VERSION_INDEX = "temporal_v1_version"
@@ -49,6 +51,23 @@ EDGE_IN_CATALOG_INDEX = "temporal_v1_edge_in_catalog"
 CLAIM_CATALOG_INDEX = "temporal_v1_claim_catalog"
 CLAIM_STATEMENT_INDEX = "temporal_v1_claim_statement"
 CLAIM_DIMENSION_INDEX = "temporal_v1_claim_dimension"
+
+
+@dataclass
+class SnapshotIndexValidation:
+    """At most one successful check, owned by a single backend snapshot scope."""
+
+    store: LMDBReadSnapshotStore | PyRexReadSnapshotStore
+    stamp: tuple[bytes, int | float, int, int, str] | None = None
+
+    @classmethod
+    def for_store(cls, store: KVStore) -> SnapshotIndexValidation | None:
+        # An identity attribute alone does not establish that reads are pinned.
+        if type(store) is LMDBReadSnapshotStore or type(store) is PyRexReadSnapshotStore:
+            identity = store.snapshot_identity
+            if identity.verifiable and identity.sequence is not None:
+                return cls(store)
+        return None
 
 
 def load_index_state(store: KVStore, state_key: bytes) -> IndexState | None:
@@ -135,8 +154,14 @@ def persist_index_state(store: KVStore, state_key: bytes, commit_id: int,
 
 
 def ensure_temporal_indexes(store: KVStore, state_key: bytes, stale_key: bytes,
-                            horizon: int, *, require_horizons: bool = False) -> None:
-    """Fail closed when temporal indexes are stale or checksums diverge."""
+                            horizon: int, *, require_horizons: bool = False,
+                            snapshot_validation: SnapshotIndexValidation | None = None) -> None:
+    """Fail closed when temporal indexes are stale or checksums diverge.
+
+    Only a verifiable backend snapshot may reuse a successful prefix check:
+    both the index publication and the marker bytes are pinned by its
+    read-only transaction. A temporal horizon alone is not such a snapshot.
+    """
     _index_maintenance.ensure_indexes_current(store, stale_key, "temporal")
     indexed = index_state_horizon(store, state_key)
     if horizon == 0 and indexed is None:
@@ -146,8 +171,16 @@ def ensure_temporal_indexes(store: KVStore, state_key: bytes, stale_key: bytes,
     state = cast(IndexState, load_index_state(store, state_key))
     if require_horizons and state["format_version"] < 6:
         raise RuntimeError("stale indexes require rebuild before query: temporal")
-    if state["visibility_checksum"] != visibility_checksum(store, indexed):
+    expected = state["visibility_checksum"]
+    stamp = None
+    if snapshot_validation is not None and snapshot_validation.store is store:
+        stamp = (state_key, state["format_version"], state["active_generation"], indexed, expected)
+        if snapshot_validation.stamp == stamp:
+            return
+    if expected != visibility_checksum(store, indexed):
         raise TemporalCorruptionError("temporal index generation visibility checksum mismatch")
+    if stamp is not None and snapshot_validation is not None:
+        snapshot_validation.stamp = stamp
 
 
 def has_visible_temporal_history(store: KVStore, sequence_key: bytes,

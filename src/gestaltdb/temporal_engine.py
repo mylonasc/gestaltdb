@@ -85,6 +85,7 @@ class TemporalEngine:
         self._write_lock = threading.RLock() if write_lock is None else write_lock
         self._transaction_bound = transaction_bound
         self._commit_cache: CommitCache = {} if commit_cache is None else commit_cache
+        self._index_validation = _temporal_indexes.SnapshotIndexValidation.for_store(store)
         self._state_key = _temporal_indexes.INDEX_STATE_KEY if state_key is None else state_key
         self._stale_key = _STALE_INDEXES_METADATA_KEY if stale_key is None else stale_key
         self._sequence_key = _TEMPORAL_SEQUENCE_KEY if sequence_key is None else sequence_key
@@ -131,9 +132,13 @@ class TemporalEngine:
     def invalidate_commit_cache(self) -> None:
         """Drop all cached commits; used on close/rebinding/error/cancellation."""
         self._commit_cache.clear()
+        if self._index_validation is not None:
+            self._index_validation.stamp = None
 
     def invalidate_commit_cache_for_store(self, store: KVStore) -> None:
         """Drop cached commits for one store object; preserves other scopes."""
+        if self._index_validation is not None and self._index_validation.store is store:
+            self._index_validation.stamp = None
         for key, (cached_store, _, _, _, _, _) in list(self._commit_cache.items()):
             if cached_store is store or key[0] == id(store):
                 self._commit_cache.pop(key, None)
@@ -149,6 +154,7 @@ class TemporalEngine:
             sequence_filename=self._sequence_filename,
             state_key=self._state_key,
             stale_key=self._stale_key,
+            snapshot_validation=self._index_validation,
         )
 
     def history(self, *, hydrate: Hydrator | None = None, live_store: object = _UNSET) -> TemporalHistory:
@@ -527,7 +533,8 @@ class TemporalEngine:
     def ensure_indexes(self, horizon: int) -> None:
         """Fail closed when temporal indexes are stale or checksums diverge."""
         _temporal_indexes.ensure_temporal_indexes(
-            self._store, self._state_key, self._stale_key, horizon)
+            self._store, self._state_key, self._stale_key, horizon,
+            snapshot_validation=self._index_validation)
 
     def has_visible_history(self) -> bool:
         """Return whether any visible commit marker exists."""

@@ -83,6 +83,13 @@ class TemporalReader:
     sequence_filename: str
     state_key: bytes
     stale_key: bytes
+    snapshot_validation: _temporal_indexes.SnapshotIndexValidation | None = None
+
+    def ensure_indexes(self, horizon: int, *, require_horizons: bool = False) -> None:
+        _temporal_indexes.ensure_temporal_indexes(
+            self.store, self.state_key, self.stale_key, horizon,
+            require_horizons=require_horizons, snapshot_validation=self.snapshot_validation,
+        )
 
     # -- version decoding ---------------------------------------------
 
@@ -202,7 +209,11 @@ class TemporalReader:
 
     def get_commit_cached(self, commit_id: int, *,
                           _validate_supersession: bool = True) -> TemporalCommit | None:
-        """Return a cached validated commit, rechecking store markers."""
+        """Return a validated commit with store-owned payloads.
+
+        Neither mutate nor expose those payloads to callers. Use ``get_commit``
+        when handing a commit out of the read layer.
+        """
         try:
             return self._get_commit_cached(commit_id, _validate_supersession=_validate_supersession)
         except BaseException:
@@ -551,7 +562,8 @@ class TemporalReader:
         last_commit_id, _ = read_temporal_sequence(
             self.store, self.sequence_key, self.store_path, self.sequence_filename)
         latest_visible = last_commit_id
-        while latest_visible > 0 and self.get_commit(
+        # We only need to know whether the validated commit exists.
+        while latest_visible > 0 and self.get_commit_cached(
             latest_visible, _validate_supersession=False
         ) is None:
             latest_visible -= 1
@@ -562,8 +574,7 @@ class TemporalReader:
         if system_time is None:
             return latest_visible
         requested = normalize_temporal_instant(system_time)
-        _temporal_indexes.ensure_temporal_indexes(
-            self.store, self.state_key, self.stale_key, latest_visible)
+        self.ensure_indexes(latest_visible)
         for encoded_commit_id in self.store.iter_range_index(
             _temporal_indexes.index_name(
                 _temporal_indexes.SYSTEM_INDEX,
@@ -580,7 +591,7 @@ class TemporalReader:
                 commit_id = int(encoded_commit_id, 16)
             except (TypeError, ValueError) as exc:
                 raise TemporalCorruptionError("invalid temporal system index value") from exc
-            if commit_id <= latest_visible and self.get_commit(
+            if commit_id <= latest_visible and self.get_commit_cached(
                 commit_id, _validate_supersession=False
             ) is not None:
                 return commit_id
@@ -591,8 +602,7 @@ class TemporalReader:
     def _version_by_id(self, version_id: str, kind: type[VersionT], *, system_time: PointInput | None = None,
                        through_commit: int | None = None) -> VersionT | None:
         horizon = self.system_horizon(system_time=system_time, through_commit=through_commit)
-        _temporal_indexes.ensure_temporal_indexes(
-            self.store, self.state_key, self.stale_key, horizon)
+        self.ensure_indexes(horizon)
         locators = list(self.store.iter_index_prefix(
             _temporal_indexes.index_name(
                 _temporal_indexes.VERSION_INDEX,
@@ -671,8 +681,7 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
     latest = 0
     markers = []
     for commit_id in range(1, allocated + 1):
-        commit_candidate = reader.get_commit(commit_id, _validate_supersession=False)
-        if commit_candidate is None:
+        if reader.get_commit_cached(commit_id, _validate_supersession=False) is None:
             if reader.store.get_metadata(temporal_commit_key(commit_id)) is None:
                 continue
             break
@@ -691,7 +700,8 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
         if through_commit > latest:
             raise ValueError("through_commit is newer than the latest visible commit")
         horizon = through_commit
-    commit = reader.get_commit(horizon) if horizon else None
+    # Provenance uses the validated commit's system time, never its payloads.
+    commit = reader.get_commit_cached(horizon) if horizon else None
     if horizon and commit is None:
         raise ValueError("through_commit does not identify a visible commit")
     marker = reader.store.get_metadata(temporal_visible_key(horizon)) if horizon else None
@@ -711,4 +721,6 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
         serializer_format_version=manifest["serializer"]["format_version"],
         horizon_policy=policy,
     )
+    # Don't keep a decoded commit alive if the cache evicts it during the view.
+    del commit
     yield GraphReadView(graph, provenance)
