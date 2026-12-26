@@ -181,6 +181,16 @@ publication semantics. Evaluate any new durable lookup structure separately
 against omission, rebuild, recovery, and write-amplification tests. A
 metadata-only audit handoff is a separate, smaller optimization.
 
+**#627: commit-cache accounting.** Before this change, every newly decoded
+commit walked all retained entries to recalculate the serialized byte total.
+The cache now updates that total on insertion, FIFO eviction, and
+invalidation, with unchanged scope, limits, and validation. Against v0.18.2,
+a focused LMDB rerun (15 samples, RAM-backed scratch) measured a median miss
+of 64.1 → 37.5 ms at 1,024 one-version commits and 180.2 → 171.4 ms at 128
+commits with 64 versions each. Decode counts were unchanged. One paired
+75-chunk Synirmos run moved from 12.18 to 12.02 s. The canonical history scan
+still scales with the number and width of commits.
+
 ### Benchmark entry points
 
 You can run benchmarks in two ways:

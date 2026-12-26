@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 from ._graph import temporal_selection as selection
 from ._graph.entities import GraphEntityDictSerializer
+from ._graph.temporal_cache import CommitCache
 from ._graph.temporal_indexes import INDEX_STATE_KEY
 from ._graph.temporal_keys import _TEMPORAL_SEQUENCE_FILENAME, _TEMPORAL_SEQUENCE_KEY
 from ._graph.temporal_reads import TemporalReader
@@ -53,7 +54,7 @@ class TemporalHistory:
         path = getattr(store, "path", None) if store_path is None else store_path
         return cls(TemporalReader(
             store=store, entity_serializer=GraphEntityDictSerializer(serializer),
-            commit_cache={}, sequence_key=_TEMPORAL_SEQUENCE_KEY,
+            commit_cache=CommitCache(), sequence_key=_TEMPORAL_SEQUENCE_KEY,
             store_path=None if path is None else Path(path),
             sequence_filename=_TEMPORAL_SEQUENCE_FILENAME,
             state_key=INDEX_STATE_KEY, stale_key=b"schema:indexes:stale",

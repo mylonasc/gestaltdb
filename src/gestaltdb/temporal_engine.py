@@ -32,7 +32,8 @@ from .ingestion import IndexMaintenanceMode
 from .versioning import ClaimVersion, EdgeVersion, NodeVersion, TemporalCommit, TemporalOrphanReclaimResult, TemporalOrphanReport, TemporalVersion, TemporalVersionError, canonical_json_bytes
 from .temporal import TemporalInput, TemporalInstant, TemporalIntervalInput
 from ._graph.entities import Edge, GraphEntityDictSerializer, Node
-from ._graph.temporal_types import Clock, CommitCache, ExactEntry, Hydrator, IndexState, IndexWriter, LiveStore, PointInput, RangeEntry, RecordCatalog, RetractionIdentity, TemporalReadSource, VersionWrite
+from ._graph.temporal_cache import CommitCache
+from ._graph.temporal_types import Clock, ExactEntry, Hydrator, IndexState, IndexWriter, LiveStore, PointInput, RangeEntry, RecordCatalog, RetractionIdentity, TemporalReadSource, VersionWrite
 from ._graph import temporal_indexes as _temporal_indexes
 from ._graph import temporal_orphans as _temporal_orphans
 from ._graph import temporal_reads as _temporal_reads
@@ -84,7 +85,7 @@ class TemporalEngine:
         self._lock_manager = DEFAULT_LOCK_MANAGER if lock_manager is None else lock_manager
         self._write_lock = threading.RLock() if write_lock is None else write_lock
         self._transaction_bound = transaction_bound
-        self._commit_cache: CommitCache = {} if commit_cache is None else commit_cache
+        self._commit_cache = CommitCache() if commit_cache is None else commit_cache
         self._index_validation = _temporal_indexes.SnapshotIndexValidation.for_store(store)
         self._state_key = _temporal_indexes.INDEX_STATE_KEY if state_key is None else state_key
         self._stale_key = _STALE_INDEXES_METADATA_KEY if stale_key is None else stale_key
@@ -104,7 +105,6 @@ class TemporalEngine:
             lock_manager=self._lock_manager,
             write_lock=self._write_lock,
             transaction_bound=self._transaction_bound,
-            commit_cache={},
             state_key=self._state_key,
             stale_key=self._stale_key,
             sequence_key=self._sequence_key,
@@ -115,7 +115,6 @@ class TemporalEngine:
     def spawn_transaction_scope(self, store: KVStore) -> TemporalEngine:
         """Bind a transaction child engine with a fresh commit cache."""
         child = self.rebound(store)
-        child._commit_cache = {}
         child._transaction_bound = True
         return child
 
@@ -139,9 +138,7 @@ class TemporalEngine:
         """Drop cached commits for one store object; preserves other scopes."""
         if self._index_validation is not None and self._index_validation.store is store:
             self._index_validation.stamp = None
-        for key, (cached_store, _, _, _, _, _) in list(self._commit_cache.items()):
-            if cached_store is store or key[0] == id(store):
-                self._commit_cache.pop(key, None)
+        self._commit_cache.discard_store(store)
 
     def reader(self) -> _temporal_reads.TemporalReader:
         """Return the store-bound historical read capability for this scope."""

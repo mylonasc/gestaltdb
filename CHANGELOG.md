@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.18.3 — Temporal commit cache accounting
+
+- Update the temporal commit cache's serialized byte total incrementally
+  instead of recounting all retained commits on each insertion (#627).
+  Cache limits, scope, and historical integrity checks are unchanged. A
+  verified version-ID miss still scans the requested canonical history.
+
 ## 0.18.2 — Temporal read performance
 
 - Reuse one successful temporal index visibility check within each verifiable
