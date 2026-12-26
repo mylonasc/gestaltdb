@@ -118,6 +118,38 @@ def test_byte_and_entry_bounds_include_incoming_commit(tmp_path, backend, module
         graph.close()
 
 
+def test_serialized_occupancy_tracks_replacement_fifo_and_store_invalidation(tmp_path):
+    pytest.importorskip("lmdb")
+    with _make(tmp_path, "lmdb") as graph:
+        for i in range(3):
+            graph.temporal.put_node_version(Node(f"n{i}", {"text": "x" * (i + 1)}), valid=(0, None))
+        for commit_id in range(1, 4):
+            assert graph.temporal.get_commit_cached(commit_id) is not None
+        cache = graph.temporal._commit_cache
+        entries = list(cache.items())
+        sizes = [len(e[1]) + sum(e[2]) + sum(map(len, e[5])) for _, e in entries]
+        assert cache.serialized_bytes == sum(sizes)
+        cache.clear()
+
+        def admit(i, budget):
+            key, entry = entries[i]
+            cache.admit(key, entry, serialized_bytes=sizes[i], max_entries=3, max_bytes=budget)
+
+        admit(0, sum(sizes))
+        admit(1, sum(sizes))
+        admit(0, sum(sizes))  # replacement counts once and goes to the tail
+        assert list(cache) == [entries[1][0], entries[0][0]]
+        assert cache.serialized_bytes == sizes[0] + sizes[1]
+        admit(2, sizes[0] + sizes[2])  # byte limit evicts the oldest
+        assert list(cache) == [entries[0][0], entries[2][0]]
+        assert cache.serialized_bytes == sizes[0] + sizes[2]
+        admit(2, 1)  # an oversized replacement discards that key only
+        assert list(cache) == [entries[0][0]]
+        assert cache.serialized_bytes == sizes[0]
+        graph.temporal.invalidate_commit_cache_for_store(graph.store)
+        assert not cache and cache.serialized_bytes == 0
+
+
 @pytest.mark.parametrize("backend,module", BACKENDS)
 def test_warm_cache_tamper_is_detected(tmp_path, backend, module):
     pytest.importorskip(module)
@@ -136,6 +168,7 @@ def test_warm_cache_tamper_is_detected(tmp_path, backend, module):
             with pytest.raises(TemporalCorruptionError):
                 reader.get_commit_cached(1, _validate_supersession=False)
             assert not graph.temporal._commit_cache
+            assert graph.temporal._commit_cache.serialized_bytes == 0
         finally:
             graph.store.put_metadata(temporal_record_key(1, 0), original)
         # After repair, the cached entry validates again.

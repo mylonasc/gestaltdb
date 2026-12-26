@@ -55,8 +55,9 @@ from .temporal_keys import (
     temporal_visible_key,
 )
 from .temporal_sequence import read_temporal_sequence
+from .temporal_cache import CommitCache
 from .entities import Edge, GraphEntityDictSerializer, Node
-from .temporal_types import CommitCache, PointInput, TemporalReadSource, VersionFields, VersionT
+from .temporal_types import PointInput, TemporalReadSource, VersionFields, VersionT
 
 
 _COMMIT_CACHE_MAX_ENTRIES = 256
@@ -65,10 +66,7 @@ _COMMIT_CACHE_MAX_BYTES = 64 * 1024 * 1024
 
 def _commit_cache_bytes(cache: CommitCache) -> int:
     """Serialized-size accounting, not a bound on decoded Python heap or RSS."""
-    total = 0
-    for _, descriptor_payload, sizes, _, _, digests in cache.values():
-        total += len(descriptor_payload) + sum(sizes) + sum(map(len, digests))
-    return total
+    return cache.serialized_bytes
 
 
 @dataclass
@@ -227,9 +225,9 @@ class TemporalReader:
         if isinstance(commit_id, bool) or not isinstance(commit_id, int) or commit_id < 1:
             raise ValueError("commit_id must be a positive integer")
         cache_key = (id(self.store), commit_id, bool(_validate_supersession))
-        cached = self.commit_cache.get(cache_key)
+        cached = self.commit_cache.lookup(cache_key)
         if cached is not None and cached[4] is not self.entity_serializer:
-            self.commit_cache.pop(cache_key, None)
+            self.commit_cache.discard(cache_key)
             cached = None
         identity = getattr(self.store, "snapshot_identity", None)
         if (
@@ -243,7 +241,7 @@ class TemporalReader:
         descriptor_payload = self.store.get_metadata(temporal_commit_key(commit_id))
         marker = self.store.get_metadata(temporal_visible_key(commit_id))
         if marker is None:
-            self.commit_cache.pop(cache_key, None)
+            self.commit_cache.discard(cache_key)
             return None
         if descriptor_payload is None or marker != hashlib.sha256(descriptor_payload).digest():
             raise TemporalCorruptionError("temporal commit marker does not match its descriptor")
@@ -357,19 +355,16 @@ class TemporalReader:
         commit = TemporalCommit(commit_id, system_time, metadata, tuple(versions))
         # Include incoming occupancy and replacement before admission. A
         # single oversized commit is returned normally but never retained.
-        self.commit_cache.pop(cache_key, None)
         incoming_bytes = len(descriptor_payload) + sum(sizes) + 32 * len(record_digests)
-        if incoming_bytes <= _COMMIT_CACHE_MAX_BYTES:
-            occupied = _commit_cache_bytes(self.commit_cache)
-            while self.commit_cache and (
-                len(self.commit_cache) >= _COMMIT_CACHE_MAX_ENTRIES
-                or occupied + incoming_bytes > _COMMIT_CACHE_MAX_BYTES
-            ):
-                oldest = self.commit_cache.pop(next(iter(self.commit_cache)))
-                occupied -= len(oldest[1]) + sum(oldest[2]) + sum(map(len, oldest[5]))
-            self.commit_cache[cache_key] = (
-                self.store, descriptor_payload, tuple(sizes), commit, self.entity_serializer,
-                tuple(bytes.fromhex(digest) for digest in record_digests))
+        if incoming_bytes > _COMMIT_CACHE_MAX_BYTES:
+            self.commit_cache.discard(cache_key)
+        else:
+            self.commit_cache.admit(
+                cache_key, (self.store, descriptor_payload, tuple(sizes), commit, self.entity_serializer,
+                            tuple(bytes.fromhex(digest) for digest in record_digests)),
+                serialized_bytes=incoming_bytes, max_entries=_COMMIT_CACHE_MAX_ENTRIES,
+                max_bytes=_COMMIT_CACHE_MAX_BYTES,
+            )
         return commit
 
     def iter_commits(self, *, through_commit: int | None = None) -> Iterator[TemporalCommit]:

@@ -268,6 +268,31 @@ def test_index_omission_and_duplicate_raise_without_silent_selection(tmp_path, b
 
 
 @pytest.mark.parametrize("backend,module", BACKENDS)
+def test_version_id_miss_still_checks_unrelated_records_after_warmup(tmp_path, backend, module):
+    pytest.importorskip(module)
+    graph = _make_graph(tmp_path, backend)
+    try:
+        graph.temporal.commit_versions([_node_write("first")])
+        unrelated = graph.temporal.commit_versions([_node_write("unrelated")])
+        missing = "00000000-0000-4000-8000-000000000000"
+        reader = graph.temporal.reader()
+        assert reader.get_versions_through_batch([missing], unrelated.commit_id) == {missing: None}
+        key = graph.temporal.record_key(unrelated.commit_id, 0)
+        original = graph.store.get_metadata(key)
+        assert original is not None
+        graph.store.delete_metadata(key)
+        try:
+            with pytest.raises(TemporalCorruptionError, match="record is missing or corrupt"):
+                reader.get_versions_through_batch([missing], unrelated.commit_id)
+            assert not reader.commit_cache and reader.commit_cache.serialized_bytes == 0
+        finally:
+            graph.store.put_metadata(key, original)
+        assert reader.get_versions_through_batch([missing], unrelated.commit_id) == {missing: None}
+    finally:
+        graph.close()
+
+
+@pytest.mark.parametrize("backend,module", BACKENDS)
 def test_batch_through_commit_bounds_and_gaps(tmp_path, backend, module):
     pytest.importorskip(module)
     graph = _make_graph(tmp_path, backend)
