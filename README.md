@@ -17,7 +17,7 @@ Documentation: https://mylonasc.github.io/gestaltdb/
 graph, runs a parameterized Cypher query, and builds a reusable sampler snapshot.
 Backend choice is explicit; no database server is required.
 
-**Current release:** `0.18.1`. See the [changelog](CHANGELOG.md) and
+**Current release:** `0.18.2`. See the [changelog](CHANGELOG.md) and
 [compatibility/testing guide](docs/reasoning-testing.rst). This release adds
 named ordered version horizons (`knowledge_time`), composed equality + temporal
 + modal pinned reasoning, temporal attributed-record projection, extended
