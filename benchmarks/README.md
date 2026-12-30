@@ -169,9 +169,8 @@ increased miss work from 128 to 8,192 decodes. A batch of four misses, or a
 batch with both a hit and a miss, still does one prefix scan. The secondary
 application cost is endpoint audit loading: 76 full reads of one 224-version
 commit added 17,024 decodes at 75 chunks. The native `history_then_audit`
-control also shows that loading the commit for metadata after history lookup
-adds another decode of that commit. The two reads request different
-supersession-validation modes, which use separate native cache entries.
+control showed an extra decode of that commit before #616: the two reads
+requested different supersession-validation modes backed by separate entries.
 
 Do not replace a missing locator with an authoritative “not found.” The
 omitted-locator test in `tests/test_temporal_batched_resolution.py` requires
@@ -180,6 +179,28 @@ admission across larger compatible batches, with unchanged retry and
 publication semantics. Evaluate any new durable lookup structure separately
 against omission, rebuild, recovery, and write-amplification tests. A
 metadata-only audit handoff is a separate, smaller optimization.
+
+**#627: commit-cache accounting.** Before this change, every newly decoded
+commit walked all retained entries to recalculate the serialized byte total.
+The cache now updates that total on insertion, FIFO eviction, and
+invalidation, with unchanged scope, limits, and validation. Against v0.18.2,
+a focused LMDB rerun (15 samples, RAM-backed scratch) measured a median miss
+of 64.1 → 37.5 ms at 1,024 one-version commits and 180.2 → 171.4 ms at 128
+commits with 64 versions each. Decode counts were unchanged. One paired
+75-chunk Synirmos run moved from 12.18 to 12.02 s. The canonical history scan
+still scales with the number and width of commits.
+
+### Commit metadata after a same-scope history lookup (#616)
+
+```bash
+uv run --extra lmdb python -m benchmarks.temporal_commit_metadata
+```
+
+The probe varies commit width and measures metadata lookup alone in fresh LMDB
+snapshots and writer transactions, with and without a prior indexed history
+read in that same scope. A separate run counts envelope decodes. It reads only
+immutable metadata and does not time public commit payload copies, view setup,
+or end-to-end ingestion. A warm writer still rechecks stored bytes.
 
 ### Benchmark entry points
 
