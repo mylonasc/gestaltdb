@@ -190,6 +190,102 @@ commits with 64 versions each. Decode counts were unchanged. One paired
 75-chunk Synirmos run moved from 12.18 to 12.02 s. The canonical history scan
 still scales with the number and width of commits.
 
+### Bounded reuse for verified writer misses (#627, experimental)
+
+```bash
+for flag in 0 1; do
+  GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=$flag uv run --extra lmdb \
+    python benchmarks/temporal_lookup_scaling.py --scratch /tmp/opencode \
+    --commits 32 128 1024 4352 --widths 1 64 --repeats 5 > "admission-$flag.json"
+done
+```
+
+The experiment is off by default. It only applies to strict misses with usable
+indexes in stock-JSON LMDB writer transactions. It remembers version IDs and
+record digests from successful canonical validation, not negative results or
+index coverage. Every warm miss still rechecks the current snapshot's markers,
+descriptors, and envelopes. A changed descriptor takes the full path. A missing
+derived locator is still not evidence of absence.
+
+Each handle retains at most 4,096 catalogs and 8 MiB of accounted retained
+objects (not an RSS bound). When full, it keeps existing entries rather than
+evicting entries needed early in the next ascending scan. Uncached commits
+continue to decode normally. The benchmark reports first vs. warm decode work,
+strict-miss commit visits, LMDB envelope reads, and accounted catalog bytes.
+This does not make lookups independent of history or change publication/rebuild.
+
+In a five-sample local comparison, a warm miss at 1,024 one-version commits
+went from 32.7 to 2.2 ms and from 1,024 decodes to zero. Above the catalog cap,
+4,352 one-version commits went from 140.8 to 16.9 ms and from 4,352 to 256
+decodes. The 1,024-commit check still visited 1,024 commits and read 1,024
+envelopes, with 591 KiB of accounted catalog objects. A mixed indexed hit and
+miss at that size went from 32.8 to 2.3 ms and still decoded the hit.
+
+In one instrumented 24-file Synirmos replay, retry checks went from 3.74 to
+0.42 s, but total time only fell from 22.76 to 21.77 s. Some decodes moved to
+destination checks, because the faster miss scan no longer preloads those
+commits into the transaction's decoded cache. This is a one-pair diagnostic,
+not a release performance claim.
+
+The same effect persisted on a 120-file replay with #616 and Synirmos #251:
+retry checks went from 41.85 to 2.93 s, while destination checks increased
+from 9.13 to 23.67 s. Total instrumented time went from 130.01 to 105.12 s.
+The runs agreed on repository commit, graph summary and counts, index readiness,
+gaps, and captured blobs. This was one bounded pair, not a production speedup.
+
+Targeted writer reads reuse the same bounded proof. They recheck all current
+envelopes but decode only the selected version. The metadata-only accessor
+can use the proof when a commit has no supersession links; with links, it falls
+back to a normal validated commit read. In a focused 2,240-version commit probe
+after a prior strict miss, a fresh writer's single version plus metadata read
+went from 2,240 to one envelope decode (38.8 to 4.1 ms median of seven).
+
+In one additional run of that 120-file fixture with Synirmos calling the
+metadata-only accessor for write admission, destination checks fell from
+23.67 to 17.36 s versus the catalog-only arm. Commit-metadata checks rose from
+19.20 to 26.73 s (partly inside destination checks; do not sum the stages).
+Total time went from 105.12 to 109.94 s, with essentially the same envelope
+decode count (1,408,223 vs. 1,408,528). The graph summary, counts, index readiness,
+gaps, and captured blobs still agreed. Keep both alternatives experimental;
+this run does not justify shipping the targeted extension or enabling it by
+default. Measure the supersession metadata fallback before further changes.
+
+The targeted arm did 108,592 additional decodes inside write-side audit
+metadata reads versus catalog-only: 82,880 in nested supersession-target
+lookups and 25,712 in the metadata read itself. An indexed
+target lookup was decoding its whole containing commit after the selected
+destination read stopped populating that commit's decoded cache.
+
+```bash
+GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1 uv run --extra lmdb \
+  python -m benchmarks.temporal_linked_metadata
+```
+
+For two correction links pointing into one 2,240-version commit, the grouped
+experiment went from 2,242 to four decodes and from 35.0 to 2.1 ms median of
+seven. It still reads all 2,240 target-commit envelopes once per batch. It
+validates the selected records against the index, preserves missing-locator
+fallback, and uses full validation for groups over the selected-read limits.
+
+The grouped arm of the same 120-file instrumented replay finished in 95.09 s,
+compared with 109.94 s for the prior targeted arm and 105.12 s for catalog-only.
+Versus the prior targeted arm, native decodes fell from 1,408,528 to 1,138,344;
+destination checks fell from 17.36 to 13.09 s, and metadata checks from 26.73
+to 22.11 s (nested stages). Summary, graph counts, gaps, index readiness, and
+captured blobs matched the off arm. Keep the experiment opt-in and confirm
+with repeated uninstrumented replays before making a release claim.
+
+After #630 merged, two uninstrumented pairs kept the same GestaltDB and
+Synirmos source in both arms and toggled only the catalog flag. Each pair
+used fresh LMDB workspaces on one pinned CPU; the other pair reversed the
+order on another physical core. Using `repo_graph_explorer.build` with
+`max_files=120` and `commits=0` against Synirmos checkout `bfe23891`, the
+off/on wall times were 108.86/68.76 s and 107.73/72.27 s. Both used the
+explorer from `223db0d`, Synirmos `97c2b30`, and the local adaptation of
+write admission to the metadata-only accessor. Graph counts and summary,
+index readiness, gaps, and captured blobs matched in all four runs. This
+measures one workload with the integration, not a general release speedup.
+
 ### Native LMDB temporal view setup (#630)
 
 ```bash

@@ -74,6 +74,11 @@ def _scenario(root, commits, width, repeats):
             rows = []
             for name, action, expected in cases:
                 samples = []
+                first_miss = None
+                if name == "version_miss":
+                    with graph.transaction() as tx, trace_temporal_decodes() as trace:
+                        assert action(tx) == expected
+                    first_miss = trace.report()
                 for _ in range(repeats):
                     with graph.transaction() as tx:
                         start = perf_counter_ns()
@@ -87,6 +92,7 @@ def _scenario(root, commits, width, repeats):
                     "p50_ms": statistics.median(samples),
                     "p95_ms_nearest_rank": sorted(samples)[math.ceil(0.95 * repeats) - 1],
                     "fresh_transaction": trace.report(),
+                    **({"first_miss": first_miss} if first_miss is not None else {}),
                 })
 
             # Holding the same writer is a control, not the application path:

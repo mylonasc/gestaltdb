@@ -51,6 +51,11 @@ cache avoids repeated decoding, not all backend I/O. Separate snapshot/store
 objects never share cache admission even when their GraphDB wrappers share the
 cache dictionary.
 
+Use ``graph.temporal.get_temporal_commit_metadata(commit_id)`` for audit reads
+that do not need version payloads. It returns a recursively immutable mapping,
+or ``None`` for an invisible commit, with the same integrity and supersession
+checks as a full commit read. It does not return or copy node/edge payloads.
+
 Claim enumeration groups temporal locators by commit, amortizing these full
 checks over each group rather than each selected row. It resolves corrections
 and retractions against complete logical histories at one captured horizon,

@@ -18,6 +18,7 @@ replacement API.
 from __future__ import annotations
 
 import json
+import os
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -29,10 +30,11 @@ if TYPE_CHECKING:
 
 from .horizons import HorizonInput, HorizonPolicy
 from .ingestion import IndexMaintenanceMode
-from .kvstores import LMDBReadSnapshotStore, LMDBStore
+from .kvstores import LMDBReadSnapshotStore, LMDBStore, LMDBTransactionStore
 from .versioning import ClaimVersion, EdgeVersion, NodeVersion, TemporalCommit, TemporalOrphanReclaimResult, TemporalOrphanReport, TemporalVersion, TemporalVersionError, canonical_json_bytes
 from .temporal import TemporalInput, TemporalInstant, TemporalIntervalInput
 from ._graph.entities import Edge, GraphEntityDictSerializer, Node
+from ._graph.temporal_admission import AdmissionCatalogMemo, EXPERIMENT_ENV
 from ._graph.temporal_cache import CommitCache
 from ._graph.temporal_view_verification import ViewPrefixVerification, uses_stock_json
 from ._graph.temporal_types import Clock, ExactEntry, Hydrator, IndexState, IndexWriter, LiveStore, PointInput, RangeEntry, RecordCatalog, RetractionIdentity, TemporalReadSource, VersionWrite
@@ -88,6 +90,10 @@ class TemporalEngine:
         self._write_lock = threading.RLock() if write_lock is None else write_lock
         self._transaction_bound = transaction_bound
         self._commit_cache = CommitCache() if commit_cache is None else commit_cache
+        self._admission_owner = AdmissionCatalogMemo() if (
+            type(store) is LMDBStore and os.environ.get(EXPERIMENT_ENV) == "1" and uses_stock_json(entity_serializer)
+        ) else None
+        self._admission_catalog: AdmissionCatalogMemo | None = None
         # Only the concrete LMDB + built-in JSON path shares semantic checks
         # across snapshots. Custom/stateful decoders and other stores don't.
         self._view_prefix_owner = ViewPrefixVerification() if (
@@ -124,7 +130,13 @@ class TemporalEngine:
         """Bind a transaction child engine with a fresh commit cache."""
         child = self.rebound(store)
         child._transaction_bound = True
+        if type(store) is LMDBTransactionStore and store.parent is self._store and store.write:
+            child._admission_catalog = self._admission_owner
         return child
+
+    def _discard_failed_admission(self) -> None:
+        if self._admission_catalog is not None:
+            self._admission_catalog.clear()
 
     def _spawn_snapshot_scope(self, store: KVStore, *, store_path: Path | None) -> TemporalEngine:
         child = self.rebound(store, store_path=store_path)
@@ -145,6 +157,8 @@ class TemporalEngine:
     def invalidate_commit_cache(self) -> None:
         """Drop all cached commits; used on close/rebinding/error/cancellation."""
         self._commit_cache.clear()
+        if self._admission_owner is not None:
+            self._admission_owner.clear()
         if self._view_prefix_owner is not None:
             self._view_prefix_owner.clear()
         if self._index_validation is not None:
@@ -155,6 +169,8 @@ class TemporalEngine:
         if self._index_validation is not None and self._index_validation.store is store:
             self._index_validation.stamp = None
         self._commit_cache.discard_store(store)
+        if self._admission_owner is not None and store is self._store:
+            self._admission_owner.clear()
         if self._view_prefix_owner is not None and store is self._store:
             self._view_prefix_owner.clear()
 
@@ -170,6 +186,7 @@ class TemporalEngine:
             state_key=self._state_key,
             stale_key=self._stale_key,
             snapshot_validation=self._index_validation,
+            admission_catalog=self._admission_catalog,
             view_prefix_verification=(
                 self._view_prefix_verification
                 if self._view_prefix_verification is not None and uses_stock_json(self._entity_serializer) else None
@@ -264,6 +281,15 @@ class TemporalEngine:
     def get_temporal_commit(self, commit_id: int, *, _validate_supersession: bool = True) -> TemporalCommit | None:
         """Return a validated visible commit with detached mutable payloads."""
         return self.reader().get_commit(commit_id, _validate_supersession=_validate_supersession)
+
+    def get_temporal_commit_metadata(self, commit_id: int) -> Mapping[str, object] | None:
+        """Return recursively immutable metadata for a validated visible commit.
+
+        Uses the same integrity and supersession checks as a full commit read,
+        but does not deliver or copy version payloads. Returns ``None`` if the
+        commit is not visible in this store scope.
+        """
+        return self.reader().get_commit_metadata(commit_id)
 
     def get_commit_cached(self, commit_id: int, *, _validate_supersession: bool = True) -> TemporalCommit | None:
         """Return a cached validated commit, rechecking store markers."""
