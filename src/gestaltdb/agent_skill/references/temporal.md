@@ -14,6 +14,8 @@ packaged `temporal_reasoning` topic and `docs/reasoning-temporal.rst`.
 
 ## Rules
 
+- Use `graph.temporal.get_temporal_commit_metadata(commit_id)` for audit metadata without version payloads. It returns recursively immutable metadata, or `None` for an invisible commit, without relaxing integrity or supersession checks.
+
 - Temporal node/edge versions are separate from mutable current-state records.
 - Claim/node/edge retractions require same-kind asserted temporal history or an earlier assertion in the same batch. Unknown IDs fail before allocating a commit; repeated retractions of known IDs remain valid, with no validity-overlap requirement.
 - Valid intervals are half-open `[start, end)`; system horizons are inclusive visible commit prefixes.

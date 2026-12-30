@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
 from sys import getsizeof
 from threading import Lock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Mapping
 
 from ..serializers import JSONSerializer
-from ..versioning import TemporalCorruptionError
+from ..versioning import TemporalCorruptionError, immutable_metadata
 from .entities import GraphEntityDictSerializer
 from .temporal_keys import temporal_commit_key, temporal_record_key, temporal_visible_key
 
@@ -42,6 +43,7 @@ class _Catalog:
     marker: bytes
     record_digests: bytes
     version_ids: frozenset[str]
+    has_supersession: bool
 
 
 class AdmissionCatalogMemo:
@@ -68,8 +70,9 @@ class AdmissionCatalogMemo:
                 len(self._entries) < _MAX_COMMITS and self.retained_bytes < _MAX_BYTES
             ))
 
-    def remember(self, commit_id: int, marker: bytes, digests: tuple[bytes, ...], ids: frozenset[str]) -> None:
-        catalog = _Catalog(marker, b"".join(digests), ids)
+    def remember(self, commit_id: int, marker: bytes, digests: tuple[bytes, ...], ids: frozenset[str], *,
+                 has_supersession: bool) -> None:
+        catalog = _Catalog(marker, b"".join(digests), ids, has_supersession)
         # Account for retained objects, not mapping/allocator overhead or RSS.
         size = sum(map(getsizeof, (commit_id, (catalog, 0), 0, catalog, marker, catalog.record_digests, ids)))
         size += sum(map(getsizeof, ids))
@@ -81,19 +84,44 @@ class AdmissionCatalogMemo:
             self._entries[commit_id] = catalog, size
             self.retained_bytes = retained + size
 
-    def recheck(self, store: KVStore, commit_id: int) -> frozenset[str] | None:
+    def _recheck(self, store: KVStore, commit_id: int, *, ordinal: int | None = None,
+                 require_no_supersession: bool = False) -> tuple[_Catalog, bytes, bytes | None] | None:
         with self._lock:
             entry = self._entries.get(commit_id)
         if entry is None:
             return None
         catalog = entry[0]
+        if require_no_supersession and catalog.has_supersession:
+            return None  # A metadata read must still check linked targets.
         if store.get_metadata(temporal_visible_key(commit_id)) != catalog.marker:
             return None  # Ordinary validation handles changes, gaps, and bad markers.
         descriptor = store.get_metadata(temporal_commit_key(commit_id))
         if descriptor is None or hashlib.sha256(descriptor).digest() != catalog.marker:
             raise TemporalCorruptionError("temporal commit marker does not match its descriptor")
-        for ordinal, start in enumerate(range(0, len(catalog.record_digests), _DIGEST_SIZE)):
-            envelope = store.get_metadata(temporal_record_key(commit_id, ordinal))
+        selected = None
+        for i, start in enumerate(range(0, len(catalog.record_digests), _DIGEST_SIZE)):
+            envelope = store.get_metadata(temporal_record_key(commit_id, i))
             if envelope is None or hashlib.sha256(envelope).digest() != catalog.record_digests[start:start + _DIGEST_SIZE]:
                 raise TemporalCorruptionError("temporal commit record is missing or corrupt")
-        return catalog.version_ids
+            if i == ordinal:
+                selected = envelope
+        return catalog, descriptor, selected
+
+    def recheck(self, store: KVStore, commit_id: int) -> frozenset[str] | None:
+        validated = self._recheck(store, commit_id)
+        return None if validated is None else validated[0].version_ids
+
+    def recheck_version(self, store: KVStore, commit_id: int, ordinal: int) -> bytes | None:
+        validated = self._recheck(store, commit_id, ordinal=ordinal)
+        if validated is None:
+            return None
+        if validated[2] is None:
+            raise TemporalCorruptionError("temporal index locator ordinal is out of range")
+        return validated[2]
+
+    def recheck_metadata(self, store: KVStore, commit_id: int) -> Mapping[str, object] | None:
+        validated = self._recheck(store, commit_id, require_no_supersession=True)
+        if validated is None:
+            return None
+        # These exact descriptor bytes have already passed all schema checks.
+        return immutable_metadata(json.loads(validated[1]).get("metadata", {}))

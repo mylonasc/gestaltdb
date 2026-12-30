@@ -6,7 +6,7 @@ from gestaltdb._graph import temporal_admission as admission
 from gestaltdb._graph import temporal_indexes as indexes
 from gestaltdb._graph.temporal_reads import TemporalReader
 from gestaltdb.graphdb import GraphDB, Node
-from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError
+from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError, VersionOperation
 
 
 MISSING = "00000000-0000-4000-8000-000000000001"
@@ -131,3 +131,50 @@ def test_non_stock_codec_does_not_inherit_warm_checks(graph, monkeypatch):
     monkeypatch.setattr(graph.serializer, "deserialize", reject)
     with pytest.raises(TemporalCorruptionError, match="cannot decode temporal node payload"):
         _lookup(graph, 1)
+
+
+def test_targeted_version_and_metadata_do_not_materialize_the_commit(graph, decodes):
+    written = _write(graph, 1, 64, metadata={"audit": {"values": [1]}})
+    _lookup(graph, 1)
+    decodes.clear()
+    with graph.transaction() as tx:
+        locator = tx.temporal.locator(1, 23)
+        version = tx.temporal.get_version_at(locator)
+        assert version.version_id == written.versions[23].version_id
+        assert decodes == [1]
+        metadata = tx.temporal.get_temporal_commit_metadata(1)
+        assert metadata == {"audit": {"values": (1,)}}
+        with pytest.raises(TypeError):
+            metadata["audit"]["values"] = ()
+        assert decodes == [1]
+        version.node.properties["payload"].append(2)
+        assert tx.temporal.get_version_at(locator).node.properties["payload"] == [1]
+        assert not tx.temporal.reader().commit_cache
+
+
+@pytest.mark.parametrize("metadata", [True, False], ids=["metadata", "version"])
+def test_targeted_read_still_checks_unrelated_envelopes(graph, decodes, metadata):
+    _write(graph, 1, 8)
+    _lookup(graph, 1)
+    graph.store.put_metadata(graph.temporal.record_key(1, 7), b"corrupt")
+    decodes.clear()
+    with graph.transaction() as tx:
+        with pytest.raises(TemporalCorruptionError, match="record is missing or corrupt"):
+            if metadata:
+                tx.temporal.get_temporal_commit_metadata(1)
+            else:
+                tx.temporal.get_version_at(tx.temporal.locator(1, 0))
+        assert not decodes
+
+
+def test_metadata_with_supersession_still_checks_target(graph):
+    first = graph.temporal.put_node_version(Node("n"), valid=(0, None))
+    graph.temporal.commit_versions([
+        NodeVersionWrite(VersionOperation.CORRECT, "n", (0, None),
+                         node=Node("n"), supersedes_version_id=first.version_id)
+    ])
+    _lookup(graph, 2)
+    graph.store.put_metadata(graph.temporal.record_key(1, 0), b"corrupt")
+    with graph.transaction() as tx:
+        with pytest.raises(TemporalCorruptionError, match="record is missing or corrupt"):
+            tx.temporal.get_temporal_commit_metadata(2)

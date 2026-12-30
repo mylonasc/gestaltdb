@@ -222,6 +222,21 @@ class TemporalReader:
             self.commit_cache.clear()
             raise
 
+    def get_commit_metadata(self, commit_id: int) -> Mapping[str, object] | None:
+        if type(commit_id) is int and commit_id > 0:
+            memo = self._catalog_for_targeted_read(commit_id)
+            if memo is not None:
+                try:
+                    metadata = memo.recheck_metadata(self.store, commit_id)
+                    if metadata is not None:
+                        return metadata
+                except BaseException:
+                    self.commit_cache.clear()
+                    memo.clear()
+                    raise
+        commit = self.get_commit_cached(commit_id)
+        return None if commit is None else commit.metadata
+
     def _get_commit_cached(self, commit_id: int, *,
                            _validate_supersession: bool) -> TemporalCommit | None:
         if isinstance(commit_id, bool) or not isinstance(commit_id, int) or commit_id < 1:
@@ -376,12 +391,32 @@ class TemporalReader:
     def get_version_at(self, locator: bytes) -> TemporalVersion | None:
         """Return the version addressed by an opaque index locator."""
         commit_id, ordinal = decode_temporal_locator(locator)
+        memo = self._catalog_for_targeted_read(commit_id)
+        if memo is not None:
+            try:
+                envelope = memo.recheck_version(self.store, commit_id, ordinal)
+                if envelope is not None:
+                    # This decode belongs exclusively to the caller. The full
+                    # commit catalog, including identity and time, was validated
+                    # for these exact bytes; no decoded payload leaves a cache.
+                    return self.decode_version(envelope)
+            except BaseException:
+                self.commit_cache.clear()
+                memo.clear()
+                raise
         commit = self.get_commit_cached(commit_id, _validate_supersession=False)
         if commit is None:
             return None
         if ordinal >= len(commit.versions):
             raise TemporalCorruptionError("temporal index locator ordinal is out of range")
         return self.copy_payload(commit.versions[ordinal])
+
+    def _catalog_for_targeted_read(self, commit_id: int) -> AdmissionCatalogMemo | None:
+        memo = self.admission_catalog
+        if (memo is None or self.commit_cache.lookup((id(self.store), commit_id)) is not None
+                or not uses_stock_json(self.entity_serializer)):
+            return None
+        return memo
 
     def _usable_version_index_generation(self, through_commit: int) -> int | None:
         """Return a usable version-index generation for a horizon, or None.
@@ -446,7 +481,8 @@ class TemporalReader:
             # Export only a just-validated decode, not an older local hit.
             if entry is not None and entry is not before and entry.commit is commit:
                 ids = frozenset(version.version_id for version in commit.versions)
-                memo.remember(commit_id, hashlib.sha256(entry.descriptor).digest(), entry.envelope_digests, ids)
+                memo.remember(commit_id, hashlib.sha256(entry.descriptor).digest(), entry.envelope_digests, ids,
+                              has_supersession=any(v.supersedes_version_id is not None for v in commit.versions))
                 return not missing.isdisjoint(ids)
         return any(version.version_id in missing for version in commit.versions)
 

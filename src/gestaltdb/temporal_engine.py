@@ -261,6 +261,15 @@ class TemporalEngine:
         """Return a validated visible commit with detached mutable payloads."""
         return self.reader().get_commit(commit_id, _validate_supersession=_validate_supersession)
 
+    def get_temporal_commit_metadata(self, commit_id: int) -> Mapping[str, object] | None:
+        """Return recursively immutable metadata for a validated visible commit.
+
+        Uses the same integrity and supersession checks as a full commit read,
+        but does not deliver or copy version payloads. Returns ``None`` if the
+        commit is not visible in this store scope.
+        """
+        return self.reader().get_commit_metadata(commit_id)
+
     def get_commit_cached(self, commit_id: int, *, _validate_supersession: bool = True) -> TemporalCommit | None:
         """Return a cached validated commit, rechecking store markers."""
         return self.reader().get_commit_cached(commit_id, _validate_supersession=_validate_supersession)
