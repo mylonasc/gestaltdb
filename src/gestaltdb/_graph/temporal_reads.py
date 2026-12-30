@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Iterator, Mapping, cast
 if TYPE_CHECKING:
     from ..kvstores import KVStore
     from ..readview import GraphReadView
+    from .temporal_view_verification import ViewPrefixVerification
 
 from ..epistemic import Claim
 from ..horizons import HorizonInput, HorizonPolicy, deserialize_horizons_header, resolve_horizon_policy
@@ -82,12 +83,35 @@ class TemporalReader:
     state_key: bytes
     stale_key: bytes
     snapshot_validation: _temporal_indexes.SnapshotIndexValidation | None = None
+    view_prefix_verification: ViewPrefixVerification | None = None
 
     def ensure_indexes(self, horizon: int, *, require_horizons: bool = False) -> None:
         _temporal_indexes.ensure_temporal_indexes(
             self.store, self.state_key, self.stale_key, horizon,
             require_horizons=require_horizons, snapshot_validation=self.snapshot_validation,
         )
+
+    def _visible_view_marker(self, commit_id: int) -> bytes | None:
+        """Verify a prefix member for view provenance, without checking supersession."""
+        verification = self.view_prefix_verification
+        if verification is not None:
+            try:
+                warm = verification.recheck(self.store, commit_id)
+            except BaseException:
+                self.commit_cache.clear()
+                raise
+            if warm is not None:
+                return warm
+        if self.get_commit_cached(commit_id, _validate_supersession=False) is None:
+            return None
+        marker = self.store.get_metadata(temporal_visible_key(commit_id))
+        if marker is None:
+            raise TemporalCorruptionError("temporal commit marker disappeared during view verification")
+        if verification is not None:
+            digests = self.commit_cache.envelope_digests(self.store, self.entity_serializer, commit_id)
+            if digests is not None:
+                verification.remember(commit_id, marker, digests)
+        return marker
 
     # -- version decoding ---------------------------------------------
 
@@ -676,12 +700,12 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
     latest = 0
     markers = []
     for commit_id in range(1, allocated + 1):
-        if reader.get_commit_cached(commit_id, _validate_supersession=False) is None:
+        marker_candidate = reader._visible_view_marker(commit_id)
+        if marker_candidate is None:
             if reader.store.get_metadata(temporal_commit_key(commit_id)) is None:
                 continue
             break
-        marker_candidate = reader.store.get_metadata(temporal_visible_key(commit_id))
-        markers.append(commit_id.to_bytes(8, "big") + cast(bytes, marker_candidate))
+        markers.append(commit_id.to_bytes(8, "big") + marker_candidate)
         latest = commit_id
     if system_time is not None:
         through_commit = min(

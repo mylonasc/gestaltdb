@@ -44,6 +44,12 @@ class CommitCache(Mapping[CommitCacheKey, "CommitCacheEntry"]):
         value = self._entries.get(key)
         return None if value is None else value[0]
 
+    def envelope_digests(self, store: KVStore, decoder: GraphEntityDictSerializer,
+                         commit_id: int) -> tuple[bytes, ...] | None:
+        """Borrow digests admitted by the normal non-supersession view walk."""
+        entry = self.lookup((id(store), commit_id, False))
+        return entry[5] if entry is not None and entry[0] is store and entry[4] is decoder else None
+
     @property
     def serialized_bytes(self) -> int:
         with self._lock:
