@@ -4,8 +4,10 @@ import pytest
 
 from gestaltdb._graph import temporal_admission as admission
 from gestaltdb._graph import temporal_indexes as indexes
+from gestaltdb._graph.temporal_keys import _TEMPORAL_RECORD_PREFIX
 from gestaltdb._graph.temporal_reads import TemporalReader
 from gestaltdb.graphdb import GraphDB, Node
+from gestaltdb.kvstores import LMDBTransactionStore
 from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError, VersionOperation
 
 
@@ -178,3 +180,49 @@ def test_metadata_with_supersession_still_checks_target(graph):
     with graph.transaction() as tx:
         with pytest.raises(TemporalCorruptionError, match="record is missing or corrupt"):
             tx.temporal.get_temporal_commit_metadata(2)
+
+
+def test_linked_metadata_groups_target_verification_by_commit(graph, decodes, monkeypatch):
+    first = _write(graph, 1, 64)
+    graph.temporal.commit_versions([
+        NodeVersionWrite(VersionOperation.CORRECT, target.logical_id, (0, None),
+                         node=Node(target.logical_id), supersedes_version_id=target.version_id)
+        for target in (first.versions[2], first.versions[40])
+    ], metadata={"audit": "correction"})
+    _lookup(graph, 2)
+    decodes.clear()
+    read = LMDBTransactionStore.get_metadata
+    reads = []
+
+    def observe(store, key):
+        if key.startswith(_TEMPORAL_RECORD_PREFIX + first.commit_id.to_bytes(8, "big")):
+            reads.append(key)
+        return read(store, key)
+
+    monkeypatch.setattr(LMDBTransactionStore, "get_metadata", observe)
+    with graph.transaction() as tx:
+        assert tx.temporal.get_temporal_commit_metadata(2) == {"audit": "correction"}
+    assert decodes.count(1) == 2
+    assert decodes.count(2) == 2
+    assert len(reads) == len(set(reads)) == 64
+
+
+@pytest.mark.parametrize("fault", ["wrong-ordinal", "duplicate-locator", "unrelated-envelope"])
+def test_grouped_index_hits_preserve_authentication(graph, fault):
+    first = _write(graph, 1, 8)
+    target = first.versions[0]
+    ids = (target.version_id, first.versions[2].version_id)
+    _lookup(graph, 1)
+    if fault == "unrelated-envelope":
+        graph.store.put_metadata(graph.temporal.record_key(1, 7), b"corrupt")
+        match = "record is missing or corrupt"
+    else:
+        generation = graph.temporal.reader()._usable_version_index_generation(1)
+        name = indexes.index_name(indexes.VERSION_INDEX, generation)
+        parts = [target.version_id.encode("ascii")]
+        if fault == "wrong-ordinal":
+            graph.store.delete_index_entry(name, parts, graph.temporal.locator(1, 0))
+        graph.store.put_index_entry(name, parts, graph.temporal.locator(1, 1))
+        match = "duplicate locators" if fault == "duplicate-locator" else "does not match its authenticated version"
+    with pytest.raises(TemporalCorruptionError, match=match):
+        _lookup(graph, 1, ids)

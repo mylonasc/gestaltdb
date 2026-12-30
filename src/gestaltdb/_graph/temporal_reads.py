@@ -507,10 +507,7 @@ class TemporalReader:
         generation = self._usable_version_index_generation(through_commit)
         if generation is not None:
             missing: set[str] = set()
-            # One complete commit authentication covers all of its requested
-            # target versions for this batch. This map never escapes the call;
-            # a later invocation must recheck mutable envelopes and markers.
-            authenticated_commits: dict[int, TemporalCommit | None] = {}
+            requested: dict[int, list[tuple[str, int]]] = {}
             for value in distinct:
                 locators = list(
                     self.store.iter_index_prefix(
@@ -533,27 +530,12 @@ class TemporalReader:
                 if commit_id < 1 or commit_id > through_commit:
                     missing.add(value)
                     continue
-                if commit_id not in authenticated_commits:
-                    authenticated_commits[commit_id] = self.get_commit_cached(
-                        commit_id, _validate_supersession=False)
-                commit = authenticated_commits[commit_id]
-                if commit is None:
-                    missing.add(value)
-                    continue
-                if ordinal >= len(commit.versions):
-                    raise TemporalCorruptionError(
-                        "temporal index locator ordinal is out of range"
-                    )
-                version = commit.versions[ordinal]
-                if (
-                    version.version_id != value
-                    or version.commit_id != commit_id
-                    or version.commit_ordinal != ordinal
-                ):
-                    raise TemporalCorruptionError(
-                        "temporal index locator does not match its authenticated version"
-                    )
-                resolved[value] = self.copy_payload(version)
+                requested.setdefault(commit_id, []).append((value, ordinal))
+            # Validate each containing commit once for this batch. An eligible
+            # warm writer can recheck every envelope without decoding unrelated
+            # payloads when resolving the targets of a supersession link.
+            for commit_id, hits in requested.items():
+                self._resolve_indexed_hits(commit_id, hits, resolved, missing)
             if missing:
                 # One bounded canonical pass proves absence or exposes an
                 # omission despite claimed index coverage. A full scan is
@@ -589,6 +571,36 @@ class TemporalReader:
             if not needed:
                 break
         return resolved
+
+    def _resolve_indexed_hits(self, commit_id: int, hits: list[tuple[str, int]],
+                              resolved: dict[str, TemporalVersion | None], missing: set[str]) -> None:
+        selected = None
+        if len(hits) <= 64:
+            memo = self._catalog_for_targeted_read(commit_id)
+            if memo is not None:
+                selected = memo.recheck_versions(self.store, commit_id, frozenset(ordinal for _, ordinal in hits))
+        if selected is not None:
+            # Decode separately for each public result (no cache-owned entity).
+            for value, ordinal in hits:
+                version = self.decode_version(selected[ordinal])
+                self._check_indexed_version(version, value, commit_id, ordinal)
+                resolved[value] = version
+            return
+        commit = self.get_commit_cached(commit_id, _validate_supersession=False)
+        if commit is None:
+            missing.update(value for value, _ in hits)
+            return
+        for value, ordinal in hits:
+            if ordinal >= len(commit.versions):
+                raise TemporalCorruptionError("temporal index locator ordinal is out of range")
+            version = commit.versions[ordinal]
+            self._check_indexed_version(version, value, commit_id, ordinal)
+            resolved[value] = self.copy_payload(version)
+
+    @staticmethod
+    def _check_indexed_version(version: TemporalVersion, value: str, commit_id: int, ordinal: int) -> None:
+        if version.version_id != value or version.commit_id != commit_id or version.commit_ordinal != ordinal:
+            raise TemporalCorruptionError("temporal index locator does not match its authenticated version")
 
     def get_version_through(self, version_id: str, through_commit: int) -> TemporalVersion | None:
         """Return the latest version with an ID up to a commit horizon."""

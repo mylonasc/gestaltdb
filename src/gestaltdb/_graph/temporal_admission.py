@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 EXPERIMENT_ENV = "GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG"
 _MAX_COMMITS = 4096
 _MAX_BYTES = 8 * 1024 * 1024
+_MAX_SELECTED_BYTES = 4 * 1024 * 1024
 _DIGEST_SIZE = 32
 _ENTITY_DECODE = GraphEntityDictSerializer.deserialize
 _JSON_DECODE = JSONSerializer.deserialize
@@ -84,8 +85,8 @@ class AdmissionCatalogMemo:
             self._entries[commit_id] = catalog, size
             self.retained_bytes = retained + size
 
-    def _recheck(self, store: KVStore, commit_id: int, *, ordinal: int | None = None,
-                 require_no_supersession: bool = False) -> tuple[_Catalog, bytes, bytes | None] | None:
+    def _recheck(self, store: KVStore, commit_id: int, *, ordinals: frozenset[int] = frozenset(),
+                 require_no_supersession: bool = False) -> tuple[_Catalog, bytes, dict[int, bytes]] | None:
         with self._lock:
             entry = self._entries.get(commit_id)
         if entry is None:
@@ -98,13 +99,17 @@ class AdmissionCatalogMemo:
         descriptor = store.get_metadata(temporal_commit_key(commit_id))
         if descriptor is None or hashlib.sha256(descriptor).digest() != catalog.marker:
             raise TemporalCorruptionError("temporal commit marker does not match its descriptor")
-        selected = None
+        selected: dict[int, bytes] = {}
+        selected_bytes = 0
         for i, start in enumerate(range(0, len(catalog.record_digests), _DIGEST_SIZE)):
             envelope = store.get_metadata(temporal_record_key(commit_id, i))
             if envelope is None or hashlib.sha256(envelope).digest() != catalog.record_digests[start:start + _DIGEST_SIZE]:
                 raise TemporalCorruptionError("temporal commit record is missing or corrupt")
-            if i == ordinal:
-                selected = envelope
+            if i in ordinals:
+                selected_bytes += len(envelope)
+                if selected_bytes > _MAX_SELECTED_BYTES:
+                    return None  # The caller must complete the normal validation path.
+                selected[i] = envelope
         return catalog, descriptor, selected
 
     def recheck(self, store: KVStore, commit_id: int) -> frozenset[str] | None:
@@ -112,10 +117,15 @@ class AdmissionCatalogMemo:
         return None if validated is None else validated[0].version_ids
 
     def recheck_version(self, store: KVStore, commit_id: int, ordinal: int) -> bytes | None:
-        validated = self._recheck(store, commit_id, ordinal=ordinal)
+        selected = self.recheck_versions(store, commit_id, frozenset((ordinal,)))
+        return None if selected is None else selected[ordinal]
+
+    def recheck_versions(self, store: KVStore, commit_id: int,
+                         ordinals: frozenset[int]) -> dict[int, bytes] | None:
+        validated = self._recheck(store, commit_id, ordinals=ordinals)
         if validated is None:
             return None
-        if validated[2] is None:
+        if len(validated[2]) != len(ordinals):
             raise TemporalCorruptionError("temporal index locator ordinal is out of range")
         return validated[2]
 

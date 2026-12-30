@@ -250,6 +250,31 @@ gaps, and captured blobs still agreed. Keep both alternatives experimental;
 this run does not justify shipping the targeted extension or enabling it by
 default. Measure the supersession metadata fallback before further changes.
 
+The targeted arm did 108,592 additional decodes inside write-side audit
+metadata reads versus catalog-only: 82,880 in nested supersession-target
+lookups and 25,712 in the metadata read itself. An indexed
+target lookup was decoding its whole containing commit after the selected
+destination read stopped populating that commit's decoded cache.
+
+```bash
+GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1 uv run --extra lmdb \
+  python -m benchmarks.temporal_linked_metadata
+```
+
+For two correction links pointing into one 2,240-version commit, the grouped
+experiment went from 2,242 to four decodes and from 35.0 to 2.1 ms median of
+seven. It still reads all 2,240 target-commit envelopes once per batch. It
+validates the selected records against the index, preserves missing-locator
+fallback, and uses full validation for groups over the selected-read limits.
+
+The grouped arm of the same 120-file instrumented replay finished in 95.09 s,
+compared with 109.94 s for the prior targeted arm and 105.12 s for catalog-only.
+Versus the prior targeted arm, native decodes fell from 1,408,528 to 1,138,344;
+destination checks fell from 17.36 to 13.09 s, and metadata checks from 26.73
+to 22.11 s (nested stages). Summary, graph counts, gaps, index readiness, and
+captured blobs matched the off arm. Keep the experiment opt-in and confirm
+with repeated uninstrumented replays before making a release claim.
+
 ### Commit metadata after a same-scope history lookup (#616)
 
 ```bash
