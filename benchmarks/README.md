@@ -275,6 +275,17 @@ to 22.11 s (nested stages). Summary, graph counts, gaps, index readiness, and
 captured blobs matched the off arm. Keep the experiment opt-in and confirm
 with repeated uninstrumented replays before making a release claim.
 
+After #630 merged, two uninstrumented pairs kept the same GestaltDB and
+Synirmos source in both arms and toggled only the catalog flag. Each pair
+used fresh LMDB workspaces on one pinned CPU; the other pair reversed the
+order on another physical core. Using `repo_graph_explorer.build` with
+`max_files=120` and `commits=0` against Synirmos checkout `bfe23891`, the
+off/on wall times were 108.86/68.76 s and 107.73/72.27 s. Both used the
+explorer from `223db0d`, Synirmos `97c2b30`, and the local adaptation of
+write admission to the metadata-only accessor. Graph counts and summary,
+index readiness, gaps, and captured blobs matched in all four runs. This
+measures one workload with the integration, not a general release speedup.
+
 ### Native LMDB temporal view setup (#630)
 
 ```bash
