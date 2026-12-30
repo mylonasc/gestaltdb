@@ -227,6 +227,29 @@ destination checks, because the faster miss scan no longer preloads those
 commits into the transaction's decoded cache. This is a one-pair diagnostic,
 not a release performance claim.
 
+The same effect persisted on a 120-file replay with #616 and Synirmos #251:
+retry checks went from 41.85 to 2.93 s, while destination checks increased
+from 9.13 to 23.67 s. Total instrumented time went from 130.01 to 105.12 s.
+The runs agreed on repository commit, graph summary and counts, index readiness,
+gaps, and captured blobs. This was one bounded pair, not a production speedup.
+
+Targeted writer reads reuse the same bounded proof. They recheck all current
+envelopes but decode only the selected version. The metadata-only accessor
+can use the proof when a commit has no supersession links; with links, it falls
+back to a normal validated commit read. In a focused 2,240-version commit probe
+after a prior strict miss, a fresh writer's single version plus metadata read
+went from 2,240 to one envelope decode (38.8 to 4.1 ms median of seven).
+
+In one additional run of that 120-file fixture with Synirmos calling the
+metadata-only accessor for write admission, destination checks fell from
+23.67 to 17.36 s versus the catalog-only arm. Commit-metadata checks rose from
+19.20 to 26.73 s (partly inside destination checks; do not sum the stages).
+Total time went from 105.12 to 109.94 s, with essentially the same envelope
+decode count (1,408,223 vs. 1,408,528). The graph summary, counts, index readiness,
+gaps, and captured blobs still agreed. Keep both alternatives experimental;
+this run does not justify shipping the targeted extension or enabling it by
+default. Measure the supersession metadata fallback before further changes.
+
 ### Commit metadata after a same-scope history lookup (#616)
 
 ```bash
