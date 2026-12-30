@@ -99,6 +99,27 @@ def test_changed_descriptor_requires_full_validation(graph):
         _fresh(graph)
 
 
+def test_replaced_decoder_revalidates_unrelated_history(graph, monkeypatch):
+    first = _commit(graph, "first")
+    _commit(graph, "unrelated")
+    _commit(graph, "latest")
+    pinned = {"through_commit": first.commit_id}
+    expected = _fresh(graph, **pinned)
+    assert _fresh(graph, **pinned) == expected
+    deserialize = graph.serializer.deserialize
+
+    def reject_unrelated(payload):
+        if b"unrelated-0" in payload:
+            raise ValueError("replacement decoder rejects this node")
+        return deserialize(payload)
+
+    with monkeypatch.context() as context:
+        context.setattr(graph.serializer, "deserialize", reject_unrelated)
+        with pytest.raises(TemporalCorruptionError, match="cannot decode temporal node payload"):
+            _fresh(graph, **pinned)
+    assert _fresh(graph, **pinned) == expected
+
+
 def test_warm_gaps_and_incomplete_commit_preserve_visibility(graph):
     first = _commit(graph, "first", 8)
     gap = _commit(graph, "gap")

@@ -67,11 +67,12 @@ def test_cache_retains_sizes_and_digests_not_envelopes(tmp_path, backend, module
             graph.temporal.put_node_version(Node(f"n{i}", properties={"payload": "x" * (64 + i)}), valid=(0, None))
         for commit_id in range(1, 4):
             assert graph.temporal.get_commit_cached(commit_id) is not None
-        for key, (store, descriptor, sizes, commit, decoder, digests) in graph.temporal._commit_cache.items():
-            assert store is graph.store
+        for key, entry in graph.temporal._commit_cache.items():
+            descriptor, sizes, digests = entry.descriptor, entry.envelope_sizes, entry.envelope_digests
+            assert entry.store is graph.store
             assert isinstance(descriptor, bytes) and descriptor
             assert isinstance(sizes, tuple) and all(isinstance(s, int) and s > 0 for s in sizes)
-            assert len(sizes) == len(commit.versions) == len(digests)
+            assert len(sizes) == len(entry.commit.versions) == len(digests)
             assert all(type(d) is bytes and len(d) == 32 for d in digests)
             # No retained envelope bytes: every bytes object in the entry is either
             # the descriptor or a 32-byte digest. Envelope payloads are re-read
@@ -80,7 +81,7 @@ def test_cache_retains_sizes_and_digests_not_envelopes(tmp_path, backend, module
                 envelope = graph.store.get_metadata(temporal_record_key(key[1], ordinal))
                 assert envelope is not None and len(envelope) == sizes[ordinal]
             assert _reads._commit_cache_bytes(graph.temporal._commit_cache) == sum(
-                len(entry[1]) + sum(entry[2]) + sum(len(d) for d in entry[5])
+                len(entry.descriptor) + sum(entry.envelope_sizes) + sum(map(len, entry.envelope_digests))
                 for entry in graph.temporal._commit_cache.values()
             )
     finally:
@@ -100,7 +101,7 @@ def test_byte_and_entry_bounds_include_incoming_commit(tmp_path, backend, module
         assert len(cache) <= 256
         assert _reads._commit_cache_bytes(cache) > 0
         one_entry = next(iter(cache.values()))
-        one_size = len(one_entry[1]) + sum(one_entry[2]) + sum(map(len, one_entry[5]))
+        one_size = len(one_entry.descriptor) + sum(one_entry.envelope_sizes) + sum(map(len, one_entry.envelope_digests))
         cache.clear()
         monkeypatch.setattr(_reads, "_COMMIT_CACHE_MAX_ENTRIES", 2)
         monkeypatch.setattr(_reads, "_COMMIT_CACHE_MAX_BYTES", one_size * 2)
@@ -127,7 +128,7 @@ def test_serialized_occupancy_tracks_replacement_fifo_and_store_invalidation(tmp
             assert graph.temporal.get_commit_cached(commit_id) is not None
         cache = graph.temporal._commit_cache
         entries = list(cache.items())
-        sizes = [len(e[1]) + sum(e[2]) + sum(map(len, e[5])) for _, e in entries]
+        sizes = [len(e.descriptor) + sum(e.envelope_sizes) + sum(map(len, e.envelope_digests)) for _, e in entries]
         assert cache.serialized_bytes == sum(sizes)
         cache.clear()
 
@@ -151,7 +152,8 @@ def test_serialized_occupancy_tracks_replacement_fifo_and_store_invalidation(tmp
 
 
 @pytest.mark.parametrize("backend,module", BACKENDS)
-def test_warm_cache_tamper_is_detected(tmp_path, backend, module):
+@pytest.mark.parametrize("validate_supersession", [False, True])
+def test_warm_cache_tamper_is_detected(tmp_path, backend, module, validate_supersession):
     pytest.importorskip(module)
     graph = _make(tmp_path, backend)
     try:
@@ -166,7 +168,7 @@ def test_warm_cache_tamper_is_detected(tmp_path, backend, module):
         graph.store.put_metadata(temporal_record_key(1, 0), b"tampered")
         try:
             with pytest.raises(TemporalCorruptionError):
-                reader.get_commit_cached(1, _validate_supersession=False)
+                reader.get_commit_cached(1, _validate_supersession=validate_supersession)
             assert not graph.temporal._commit_cache
             assert graph.temporal._commit_cache.serialized_bytes == 0
         finally:
@@ -318,6 +320,67 @@ def test_decoder_rebinding_cannot_reuse_old_decode(tmp_path, monkeypatch):
         assert len(decoded) == 1
     finally:
         graph.close()
+
+
+@pytest.mark.parametrize("pinned", [True, False], ids=["snapshot", "writer"])
+@pytest.mark.parametrize("metadata_first", [False, True], ids=["history-first", "metadata-first"])
+def test_history_and_metadata_share_one_decoded_commit(tmp_path, monkeypatch, pinned, metadata_first):
+    pytest.importorskip("lmdb")
+    with _make(tmp_path, "lmdb") as graph:
+        written = graph.temporal.commit_versions([
+            NodeVersionWrite.assertion(Node(f"n{i}"), (0, None)) for i in range(64)
+        ], metadata={"source": "probe"})
+        scope = graph.current_read_view(capture_provenance=False) if pinned else graph.transaction()
+        with scope as scoped:
+            decode = _reads.TemporalReader.decode_version
+            calls = []
+
+            def count(reader, payload):
+                calls.append(1)
+                return decode(reader, payload)
+
+            monkeypatch.setattr(_reads.TemporalReader, "decode_version", count)
+
+            def read_metadata():
+                assert scoped.temporal.get_commit_cached(written.commit_id).metadata == {"source": "probe"}
+
+            def read_history():
+                version, = scoped.temporal.iter_node_versions("n0")
+                assert version.version_id == written.versions[0].version_id
+
+            first, second = (read_metadata, read_history) if metadata_first else (read_history, read_metadata)
+            first()
+            assert len(calls) == 64
+            cache = scoped.temporal._commit_cache
+            occupancy = cache.serialized_bytes
+            second()
+            assert len(calls) == 64
+            assert len(cache) == 1 and cache.serialized_bytes == occupancy > 0
+
+
+@pytest.mark.parametrize("pinned", [True, False], ids=["snapshot", "writer"])
+def test_metadata_checks_supersession_after_history_read(tmp_path, pinned):
+    pytest.importorskip("lmdb")
+    from gestaltdb.versioning import TemporalCorruptionError
+
+    with _make(tmp_path, "lmdb") as graph:
+        first = graph.temporal.put_node_version(Node("n"), valid=(0, None))
+        updated = graph.temporal.commit_versions([
+            NodeVersionWrite(VersionOperation.CORRECT, "n", (0, None),
+                             node=Node("n"), supersedes_version_id=first.version_id)
+        ])
+        key = graph.temporal.record_key(first.commit_id, 0)
+        if pinned:
+            graph.store.put_metadata(key, b"corrupt target")
+        scope = graph.current_read_view(capture_provenance=False) if pinned else graph.transaction()
+        with scope as scoped:
+            assert scoped.temporal.get_commit_cached(updated.commit_id, _validate_supersession=False)
+            if not pinned:
+                scoped.store.put_metadata(key, b"corrupt target")
+            with pytest.raises(TemporalCorruptionError, match="record is missing or corrupt"):
+                scoped.temporal.get_commit_cached(updated.commit_id)
+            cache = scoped.temporal._commit_cache
+            assert not cache and cache.serialized_bytes == 0
 
 
 @pytest.mark.parametrize("backend,module", BACKENDS)

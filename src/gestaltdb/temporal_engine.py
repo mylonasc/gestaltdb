@@ -30,12 +30,11 @@ if TYPE_CHECKING:
 from .horizons import HorizonInput, HorizonPolicy
 from .ingestion import IndexMaintenanceMode
 from .kvstores import LMDBReadSnapshotStore, LMDBStore
-from .serializers import JSONSerializer
 from .versioning import ClaimVersion, EdgeVersion, NodeVersion, TemporalCommit, TemporalOrphanReclaimResult, TemporalOrphanReport, TemporalVersion, TemporalVersionError, canonical_json_bytes
 from .temporal import TemporalInput, TemporalInstant, TemporalIntervalInput
 from ._graph.entities import Edge, GraphEntityDictSerializer, Node
 from ._graph.temporal_cache import CommitCache
-from ._graph.temporal_view_verification import ViewPrefixVerification
+from ._graph.temporal_view_verification import ViewPrefixVerification, uses_stock_json
 from ._graph.temporal_types import Clock, ExactEntry, Hydrator, IndexState, IndexWriter, LiveStore, PointInput, RangeEntry, RecordCatalog, RetractionIdentity, TemporalReadSource, VersionWrite
 from ._graph import temporal_indexes as _temporal_indexes
 from ._graph import temporal_orphans as _temporal_orphans
@@ -92,9 +91,7 @@ class TemporalEngine:
         # Only the concrete LMDB + built-in JSON path shares semantic checks
         # across snapshots. Custom/stateful decoders and other stores don't.
         self._view_prefix_owner = ViewPrefixVerification() if (
-            type(store) is LMDBStore
-            and type(entity_serializer) is GraphEntityDictSerializer
-            and type(entity_serializer.serializer) is JSONSerializer
+            type(store) is LMDBStore and uses_stock_json(entity_serializer)
         ) else None
         self._view_prefix_verification: ViewPrefixVerification | None = None
         self._index_validation = _temporal_indexes.SnapshotIndexValidation.for_store(store)
@@ -174,7 +171,8 @@ class TemporalEngine:
             stale_key=self._stale_key,
             snapshot_validation=self._index_validation,
             view_prefix_verification=(
-                self._view_prefix_verification if type(self._entity_serializer.serializer) is JSONSerializer else None
+                self._view_prefix_verification
+                if self._view_prefix_verification is not None and uses_stock_json(self._entity_serializer) else None
             ),
         )
 

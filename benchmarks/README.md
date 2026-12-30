@@ -169,9 +169,8 @@ increased miss work from 128 to 8,192 decodes. A batch of four misses, or a
 batch with both a hit and a miss, still does one prefix scan. The secondary
 application cost is endpoint audit loading: 76 full reads of one 224-version
 commit added 17,024 decodes at 75 chunks. The native `history_then_audit`
-control also shows that loading the commit for metadata after history lookup
-adds another decode of that commit. The two reads request different
-supersession-validation modes, which use separate native cache entries.
+control showed an extra decode of that commit before #616: the two reads
+requested different supersession-validation modes backed by separate entries.
 
 Do not replace a missing locator with an authoritative “not found.” The
 omitted-locator test in `tests/test_temporal_batched_resolution.py` requires
@@ -208,6 +207,18 @@ Eligible LMDB/JSON views reuse bounded validation evidence, not decoded history
 or a visibility decision. They still read and verify unchanged bytes on every
 open. First opens, wide selected commits, and history outside the memo's bounds
 can still incur full decoding. The prefix walk remains linear in stored bytes.
+
+### Commit metadata after a same-scope history lookup (#616)
+
+```bash
+uv run --extra lmdb python -m benchmarks.temporal_commit_metadata
+```
+
+The probe varies commit width and measures metadata lookup alone in fresh LMDB
+snapshots and writer transactions, with and without a prior indexed history
+read in that same scope. A separate run counts envelope decodes. It reads only
+immutable metadata and does not time public commit payload copies, view setup,
+or end-to-end ingestion. A warm writer still rechecks stored bytes.
 
 ### Benchmark entry points
 
