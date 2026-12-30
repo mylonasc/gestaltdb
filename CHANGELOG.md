@@ -2,8 +2,12 @@
 
 ## Unreleased
 
-## 0.18.3 — Temporal commit cache accounting
+## 0.18.3 — Temporal commit lookup performance
 
+- Reuse decoded commit records between history and metadata lookups within the
+  same store scope (#616). Supersession checks still run when required, and
+  live handles and writer transactions still recheck stored bytes. Public
+  payloads remain detached; no API or storage format changed.
 - Update the temporal commit cache's serialized byte total incrementally
   instead of recounting all retained commits on each insertion (#627).
   Cache limits, scope, and historical integrity checks are unchanged. A
