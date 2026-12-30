@@ -14,6 +14,8 @@ from .temporal_keys import temporal_commit_key, temporal_record_key, temporal_vi
 
 if TYPE_CHECKING:
     from ..kvstores import KVStore
+    from ..versioning import TemporalVersion
+    from .temporal_reads import TemporalReader
 
 
 EXPERIMENT_ENV = "GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG"
@@ -119,3 +121,35 @@ class AdmissionCatalogMemo:
             return None
         # These exact descriptor bytes have already passed all schema checks.
         return immutable_metadata(json.loads(validated[1]).get("metadata", {}))
+
+
+def resolve_indexed_hits(reader: TemporalReader, commit_id: int, hits: list[tuple[str, int]],
+                         resolved: dict[str, TemporalVersion | None], missing: set[str]) -> None:
+    """Authenticate a group once, falling back to decoded commit admission."""
+    selected = None
+    if len(hits) <= 64:
+        memo = reader._catalog_for_targeted_read(commit_id)
+        if memo is not None:
+            selected = memo.recheck_versions(reader.store, commit_id, frozenset(ordinal for _, ordinal in hits))
+    if selected is not None:
+        for value, ordinal in hits:
+            # A separate decode yields a caller-owned result, not a shared entity.
+            version = reader.decode_version(selected[ordinal])
+            _check_indexed_version(version, value, commit_id, ordinal)
+            resolved[value] = version
+        return
+    commit = reader.get_commit_cached(commit_id, _validate_supersession=False)
+    if commit is None:
+        missing.update(value for value, _ in hits)
+        return
+    for value, ordinal in hits:
+        if ordinal >= len(commit.versions):
+            raise TemporalCorruptionError("temporal index locator ordinal is out of range")
+        version = commit.versions[ordinal]
+        _check_indexed_version(version, value, commit_id, ordinal)
+        resolved[value] = reader.copy_payload(version)
+
+
+def _check_indexed_version(version: TemporalVersion, value: str, commit_id: int, ordinal: int) -> None:
+    if version.version_id != value or version.commit_id != commit_id or version.commit_ordinal != ordinal:
+        raise TemporalCorruptionError("temporal index locator does not match its authenticated version")
