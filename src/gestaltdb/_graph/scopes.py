@@ -83,10 +83,16 @@ def transaction_graph_scope(parent: GraphDB, **options: object) -> Iterator[Grap
             configure_transaction_child(parent, child)
             yield child
         except BaseException:
+            if child is not None:
+                child.temporal._discard_failed_admission()
             store.rollback()
             raise
         else:
-            store.commit()
+            try:
+                store.commit()
+            except BaseException:
+                child.temporal._discard_failed_admission()
+                raise
             parent._typed_adjacency_count_cache.clear()
         finally:
             if child is not None:

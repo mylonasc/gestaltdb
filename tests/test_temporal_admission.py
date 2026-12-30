@@ -1,0 +1,133 @@
+"""Strict-miss reuse must not bypass current-byte or index verification."""
+
+import pytest
+
+from gestaltdb._graph import temporal_admission as admission
+from gestaltdb._graph import temporal_indexes as indexes
+from gestaltdb._graph.temporal_reads import TemporalReader
+from gestaltdb.graphdb import GraphDB, Node
+from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError
+
+
+MISSING = "00000000-0000-4000-8000-000000000001"
+
+
+@pytest.fixture
+def graph(tmp_path, monkeypatch):
+    pytest.importorskip("lmdb")
+    monkeypatch.setenv(admission.EXPERIMENT_ENV, "1")
+    with GraphDB.create(tmp_path / "graph", backend="lmdb", serializer="json") as db:
+        yield db
+
+
+@pytest.fixture
+def decodes(monkeypatch):
+    calls = []
+    original = TemporalReader.decode_version
+
+    def observe(reader, envelope):
+        version = original(reader, envelope)
+        calls.append(version.commit_id)
+        return version
+
+    monkeypatch.setattr(TemporalReader, "decode_version", observe)
+    return calls
+
+
+def _write(graph, i, width=1, **kwargs):
+    return graph.temporal.commit_versions([
+        NodeVersionWrite.assertion(Node(f"n-{i}-{j}", {"payload": [1]}), (0, None)) for j in range(width)
+    ], **kwargs)
+
+
+def _lookup(graph, horizon, ids=(MISSING,)):
+    with graph.transaction() as tx:
+        return tx.temporal.get_versions_through_batch(ids, horizon)
+
+
+def test_repeated_miss_checks_only_new_members_after_append(graph, decodes):
+    _write(graph, 1, 8)
+    _write(graph, 2, 8)
+    decodes.clear()
+    assert _lookup(graph, 2) == {MISSING: None}
+    assert len(decodes) == 16
+    assert graph.temporal._admission_owner.retained_bytes > 0
+    decodes.clear()
+    latest = _write(graph, 3).versions[0]
+    decodes.clear()
+    assert _lookup(graph, 2, (latest.version_id,)) == {latest.version_id: None}
+    assert not decodes
+    assert _lookup(graph, 3) == {MISSING: None}
+    assert decodes == [3]
+    found = _lookup(graph, 3, (latest.version_id, MISSING))
+    assert found[MISSING] is None and found[latest.version_id].version_id == latest.version_id
+    found[latest.version_id].node.properties["payload"].append(2)
+    assert _lookup(graph, 3, (latest.version_id,))[latest.version_id].node.properties["payload"] == [1]
+
+
+@pytest.mark.parametrize("fault", ["omitted-locator", "marker", "descriptor", "unrelated-envelope"])
+def test_warm_miss_does_not_mask_corruption(graph, fault):
+    _write(graph, 1)
+    target = _write(graph, 2, 3).versions[0]
+    assert _lookup(graph, 2) == {MISSING: None}
+    ids = (MISSING,)
+    if fault == "omitted-locator":
+        ids = (target.version_id,)
+        generation = graph.temporal.reader()._usable_version_index_generation(2)
+        name = indexes.index_name(indexes.VERSION_INDEX, generation)
+        graph.store.delete_index_entry(name, [target.version_id.encode("ascii")], graph.temporal.locator(2, 0))
+        error = "omitted authenticated membership"
+    else:
+        keys = {
+            "marker": graph.temporal.visible_key(2),
+            "descriptor": graph.temporal.commit_key(2),
+            "unrelated-envelope": graph.temporal.record_key(2, 2),
+        }
+        graph.store.put_metadata(keys[fault], b"corrupt")
+        error = "marker does not match|record is missing or corrupt"
+    with graph.transaction() as tx:
+        with pytest.raises(TemporalCorruptionError, match=error):
+            tx.temporal.get_versions_through_batch(ids, 2)
+        assert not graph.temporal._admission_owner.retained_bytes
+
+
+def test_scan_beyond_capacity_keeps_a_prefix_warm(graph, decodes, monkeypatch):
+    monkeypatch.setattr(admission, "_MAX_COMMITS", 2)
+    monkeypatch.setattr(admission, "_MAX_BYTES", 2048)
+    for i in range(4):
+        _write(graph, i)
+    assert _lookup(graph, 4) == {MISSING: None}
+    memo = graph.temporal._admission_owner
+    assert list(memo._entries) == [1, 2]
+    assert 0 < memo.retained_bytes <= 2048
+    for _ in range(2):
+        decodes.clear()
+        assert _lookup(graph, 4) == {MISSING: None}
+        assert decodes == [3, 4]
+
+
+def test_rollback_retires_evidence_and_deferred_index_still_falls_back(graph, decodes):
+    _write(graph, 1)
+    _lookup(graph, 1)
+    with pytest.raises(RuntimeError, match="rollback"):
+        with graph.transaction() as tx:
+            tx.temporal.get_versions_through_batch((MISSING,), 1)
+            raise RuntimeError("rollback")
+    assert not graph.temporal._admission_owner.retained_bytes
+    _lookup(graph, 1)
+    _write(graph, 2, index_mode="defer")
+    decodes.clear()
+    assert _lookup(graph, 2) == {MISSING: None}
+    assert decodes == [1, 2]
+
+
+def test_non_stock_codec_does_not_inherit_warm_checks(graph, monkeypatch):
+    _write(graph, 1)
+    _lookup(graph, 1)
+
+    def reject(_payload):
+        raise ValueError("custom codec")
+
+    monkeypatch.setattr(graph.serializer, "deserialize", reject)
+    with pytest.raises(TemporalCorruptionError, match="cannot decode temporal node payload"):
+        _lookup(graph, 1)

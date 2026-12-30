@@ -18,6 +18,7 @@ replacement API.
 from __future__ import annotations
 
 import json
+import os
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -29,9 +30,11 @@ if TYPE_CHECKING:
 
 from .horizons import HorizonInput, HorizonPolicy
 from .ingestion import IndexMaintenanceMode
+from .kvstores import LMDBStore, LMDBTransactionStore
 from .versioning import ClaimVersion, EdgeVersion, NodeVersion, TemporalCommit, TemporalOrphanReclaimResult, TemporalOrphanReport, TemporalVersion, TemporalVersionError, canonical_json_bytes
 from .temporal import TemporalInput, TemporalInstant, TemporalIntervalInput
 from ._graph.entities import Edge, GraphEntityDictSerializer, Node
+from ._graph.temporal_admission import AdmissionCatalogMemo, EXPERIMENT_ENV, uses_stock_json
 from ._graph.temporal_cache import CommitCache
 from ._graph.temporal_types import Clock, ExactEntry, Hydrator, IndexState, IndexWriter, LiveStore, PointInput, RangeEntry, RecordCatalog, RetractionIdentity, TemporalReadSource, VersionWrite
 from ._graph import temporal_indexes as _temporal_indexes
@@ -86,6 +89,10 @@ class TemporalEngine:
         self._write_lock = threading.RLock() if write_lock is None else write_lock
         self._transaction_bound = transaction_bound
         self._commit_cache = CommitCache() if commit_cache is None else commit_cache
+        self._admission_owner = AdmissionCatalogMemo() if (
+            type(store) is LMDBStore and os.environ.get(EXPERIMENT_ENV) == "1" and uses_stock_json(entity_serializer)
+        ) else None
+        self._admission_catalog: AdmissionCatalogMemo | None = None
         self._index_validation = _temporal_indexes.SnapshotIndexValidation.for_store(store)
         self._state_key = _temporal_indexes.INDEX_STATE_KEY if state_key is None else state_key
         self._stale_key = _STALE_INDEXES_METADATA_KEY if stale_key is None else stale_key
@@ -116,7 +123,13 @@ class TemporalEngine:
         """Bind a transaction child engine with a fresh commit cache."""
         child = self.rebound(store)
         child._transaction_bound = True
+        if type(store) is LMDBTransactionStore and store.parent is self._store and store.write:
+            child._admission_catalog = self._admission_owner
         return child
+
+    def _discard_failed_admission(self) -> None:
+        if self._admission_catalog is not None:
+            self._admission_catalog.clear()
 
     @property
     def store(self) -> KVStore:
@@ -131,6 +144,8 @@ class TemporalEngine:
     def invalidate_commit_cache(self) -> None:
         """Drop all cached commits; used on close/rebinding/error/cancellation."""
         self._commit_cache.clear()
+        if self._admission_owner is not None:
+            self._admission_owner.clear()
         if self._index_validation is not None:
             self._index_validation.stamp = None
 
@@ -139,6 +154,8 @@ class TemporalEngine:
         if self._index_validation is not None and self._index_validation.store is store:
             self._index_validation.stamp = None
         self._commit_cache.discard_store(store)
+        if self._admission_owner is not None and store is self._store:
+            self._admission_owner.clear()
 
     def reader(self) -> _temporal_reads.TemporalReader:
         """Return the store-bound historical read capability for this scope."""
@@ -152,6 +169,7 @@ class TemporalEngine:
             state_key=self._state_key,
             stale_key=self._stale_key,
             snapshot_validation=self._index_validation,
+            admission_catalog=self._admission_catalog,
         )
 
     def history(self, *, hydrate: Hydrator | None = None, live_store: object = _UNSET) -> TemporalHistory:

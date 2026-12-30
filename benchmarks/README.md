@@ -191,6 +191,43 @@ commits with 64 versions each. Decode counts were unchanged. One paired
 75-chunk Synirmos run moved from 12.18 to 12.02 s. The canonical history scan
 still scales with the number and width of commits.
 
+### Bounded reuse for verified writer misses (#627, experimental)
+
+```bash
+for flag in 0 1; do
+  GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=$flag uv run --extra lmdb \
+    python benchmarks/temporal_lookup_scaling.py --scratch /tmp/opencode \
+    --commits 32 128 1024 4352 --widths 1 64 --repeats 5 > "admission-$flag.json"
+done
+```
+
+The experiment is off by default. It only applies to strict misses with usable
+indexes in stock-JSON LMDB writer transactions. It remembers version IDs and
+record digests from successful canonical validation, not negative results or
+index coverage. Every warm miss still rechecks the current snapshot's markers,
+descriptors, and envelopes. A changed descriptor takes the full path. A missing
+derived locator is still not evidence of absence.
+
+Each handle retains at most 4,096 catalogs and 8 MiB of accounted retained
+objects (not an RSS bound). When full, it keeps existing entries rather than
+evicting entries needed early in the next ascending scan. Uncached commits
+continue to decode normally. The benchmark reports first vs. warm decode work,
+strict-miss commit visits, LMDB envelope reads, and accounted catalog bytes.
+This does not make lookups independent of history or change publication/rebuild.
+
+In a five-sample local comparison, a warm miss at 1,024 one-version commits
+went from 32.7 to 2.2 ms and from 1,024 decodes to zero. Above the catalog cap,
+4,352 one-version commits went from 140.8 to 16.9 ms and from 4,352 to 256
+decodes. The 1,024-commit check still visited 1,024 commits and read 1,024
+envelopes, with 591 KiB of accounted catalog objects. A mixed indexed hit and
+miss at that size went from 32.8 to 2.3 ms and still decoded the hit.
+
+In one instrumented 24-file Synirmos replay, retry checks went from 3.74 to
+0.42 s, but total time only fell from 22.76 to 21.77 s. Some decodes moved to
+destination checks, because the faster miss scan no longer preloads those
+commits into the transaction's decoded cache. This is a one-pair diagnostic,
+not a release performance claim.
+
 ### Benchmark entry points
 
 You can run benchmarks in two ways:

@@ -55,6 +55,7 @@ from .temporal_keys import (
     temporal_visible_key,
 )
 from .temporal_sequence import read_temporal_sequence
+from .temporal_admission import AdmissionCatalogMemo, uses_stock_json
 from .temporal_cache import CommitCache
 from .entities import Edge, GraphEntityDictSerializer, Node
 from .temporal_types import PointInput, TemporalReadSource, VersionFields, VersionT
@@ -82,6 +83,7 @@ class TemporalReader:
     state_key: bytes
     stale_key: bytes
     snapshot_validation: _temporal_indexes.SnapshotIndexValidation | None = None
+    admission_catalog: AdmissionCatalogMemo | None = None
 
     def ensure_indexes(self, horizon: int, *, require_horizons: bool = False) -> None:
         _temporal_indexes.ensure_temporal_indexes(
@@ -434,7 +436,33 @@ class TemporalReader:
             return self._get_versions_through_batch(version_ids, through_commit)
         except BaseException:
             self.commit_cache.clear()
+            if self.admission_catalog is not None:
+                self.admission_catalog.clear()
             raise
+
+    def _strict_miss_has_member(self, commit_id: int, missing: set[str],
+                                memo: AdmissionCatalogMemo | None) -> bool:
+        key = (id(self.store), commit_id, False)
+        can_remember = False
+        before = None
+        if memo is not None:
+            members = memo.recheck(self.store, commit_id)
+            if members is not None:
+                return not missing.isdisjoint(members)
+            can_remember = memo.can_remember(commit_id)
+            if can_remember:
+                before = self.commit_cache.lookup(key)
+        commit = self.get_commit_cached(commit_id, _validate_supersession=False)
+        if commit is None:
+            return False
+        if memo is not None and can_remember:
+            entry = self.commit_cache.lookup(key)
+            # Export only a just-validated decode, not an older local hit.
+            if entry is not None and entry is not before and entry[3] is commit:
+                ids = frozenset(version.version_id for version in commit.versions)
+                memo.remember(commit_id, hashlib.sha256(entry[1]).digest(), entry[5], ids)
+                return not missing.isdisjoint(ids)
+        return any(version.version_id in missing for version in commit.versions)
 
     def _get_versions_through_batch(
         self, version_ids: object, through_commit: int
@@ -509,16 +537,15 @@ class TemporalReader:
                 # omission despite claimed index coverage. A full scan is
                 # required to prove nonexistence; hits are rare because a
                 # usable index should have located every visible target.
+                memo = self.admission_catalog
+                if memo is not None and not uses_stock_json(self.entity_serializer):
+                    memo = None
                 for commit_id in range(1, through_commit + 1):
-                    commit = self.get_commit_cached(commit_id, _validate_supersession=False)
-                    if commit is None:
-                        continue
-                    for version in commit.versions:
-                        if version.version_id in missing:
-                            # Index claimed coverage but omitted this record.
-                            raise TemporalCorruptionError(
-                                "temporal version index omitted authenticated membership"
-                            )
+                    if self._strict_miss_has_member(commit_id, missing, memo):
+                        # Index claimed coverage but omitted this record.
+                        raise TemporalCorruptionError(
+                            "temporal version index omitted authenticated membership"
+                        )
                 for value in missing:
                     resolved[value] = None
             return resolved

@@ -1,4 +1,4 @@
-"""Benchmark-only work counts for one database; does not intercept stored bytes."""
+"""Benchmark-only work counts for one database; never retains stored bytes."""
 
 from __future__ import annotations
 
@@ -18,6 +18,9 @@ class TemporalDecodeTrace:
         self.visits: dict[str, Counter[int]] = defaultdict(Counter)
         self.lookup_results: dict[str, Counter[str]] = defaultdict(Counter)
         self.checksum_markers: Counter[str] = Counter()
+        self.strict_miss_visits: Counter[str] = Counter()
+        self.lookup_envelope_reads: Counter[str] = Counter()
+        self.peak_admission_catalog_bytes = 0
 
     @contextmanager
     def phase(self, label):
@@ -66,6 +69,9 @@ class TemporalDecodeTrace:
             },
             "version_lookup_results": dict(sorted(self.lookup_results.items())),
             "checksum_marker_attempts": dict(sorted(self.checksum_markers.items())),
+            "strict_miss_visits": dict(sorted(self.strict_miss_visits.items())),
+            "lookup_envelope_reads": dict(sorted(self.lookup_envelope_reads.items())),
+            "peak_admission_catalog_bytes": self.peak_admission_catalog_bytes,
         }
 
 
@@ -73,6 +79,8 @@ class TemporalDecodeTrace:
 def trace_temporal_decodes(*, synirmos=False):
     """Observe call paths, commit visits and decoded locations; save no payloads."""
     from gestaltdb._graph import temporal_indexes, temporal_reads, temporal_writes
+    from gestaltdb._graph.temporal_keys import _TEMPORAL_RECORD_PREFIX
+    from gestaltdb.kvstores import LMDBTransactionStore
 
     reader = temporal_reads.TemporalReader
     trace = TemporalDecodeTrace()
@@ -80,6 +88,8 @@ def trace_temporal_decodes(*, synirmos=False):
     commit = reader.get_commit_cached
     lookup = reader.get_versions_through_batch
     checksum = temporal_indexes.visibility_checksum
+    get_metadata = LMDBTransactionStore.get_metadata
+    strict_miss = getattr(reader, "_strict_miss_has_member", None)
 
     @wraps(decode)
     def record_decode(self, envelope):
@@ -100,7 +110,20 @@ def trace_temporal_decodes(*, synirmos=False):
             counts["batches"] += 1
             counts["missing"] += sum(value is None for value in result.values())
             counts["found"] += sum(value is not None for value in result.values())
+            memo = getattr(self, "admission_catalog", None)
+            if memo is not None:
+                trace.peak_admission_catalog_bytes = max(trace.peak_admission_catalog_bytes, memo.retained_bytes)
             return result
+
+    @wraps(get_metadata)
+    def record_metadata(self, key):
+        if key.startswith(_TEMPORAL_RECORD_PREFIX) and "version_id_batch" in trace.path:
+            trace.lookup_envelope_reads[trace.source] += 1
+        return get_metadata(self, key)
+
+    def record_strict_miss(self, commit_id, missing, memo):
+        trace.strict_miss_visits[trace.source] += 1
+        return strict_miss(self, commit_id, missing, memo)
 
     @wraps(checksum)
     def record_checksum(store, through_commit, *, pending_marker=None):
@@ -115,6 +138,9 @@ def trace_temporal_decodes(*, synirmos=False):
         hooks.enter_context(patch.object(reader, "decode_version", record_decode))
         hooks.enter_context(patch.object(reader, "get_commit_cached", record_visit))
         hooks.enter_context(patch.object(reader, "get_versions_through_batch", record_result))
+        hooks.enter_context(patch.object(LMDBTransactionStore, "get_metadata", record_metadata))
+        if strict_miss is not None:
+            hooks.enter_context(patch.object(reader, "_strict_miss_has_member", record_strict_miss))
         hooks.enter_context(patch.object(temporal_indexes, "visibility_checksum", record_checksum))
         trace.install(hooks, reader, "system_horizon", "system_horizon")
         trace.install(hooks, temporal_writes.TemporalCommitter, "commit_direct", "commit_direct")
