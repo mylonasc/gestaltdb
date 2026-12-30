@@ -187,8 +187,9 @@ def test_temporal_kind_contracts_and_detached_cache_payloads(graph):
     assert graph.temporal.get_node_version(node.version_id).node.properties["value"] == 1
     reader = graph.temporal.reader()
     assert reader.get_commit(node.commit_id) is not None
-    for (store_id, _, _), entry in reader.commit_cache.items():
-        assert store_id == id(entry[0])
+    for (store_id, commit_id), entry in reader.commit_cache.items():
+        assert store_id == id(entry.store)
+        assert commit_id == entry.commit.commit_id
 
 
 def test_typed_claim_correction_preserves_unset_versus_none(graph):
