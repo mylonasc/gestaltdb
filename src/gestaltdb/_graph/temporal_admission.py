@@ -9,9 +9,7 @@ from sys import getsizeof
 from threading import Lock
 from typing import TYPE_CHECKING, Mapping
 
-from ..serializers import JSONSerializer
 from ..versioning import TemporalCorruptionError, immutable_metadata
-from .entities import GraphEntityDictSerializer
 from .temporal_keys import temporal_commit_key, temporal_record_key, temporal_visible_key
 
 if TYPE_CHECKING:
@@ -23,20 +21,6 @@ _MAX_COMMITS = 4096
 _MAX_BYTES = 8 * 1024 * 1024
 _MAX_SELECTED_BYTES = 4 * 1024 * 1024
 _DIGEST_SIZE = 32
-_ENTITY_DECODE = GraphEntityDictSerializer.deserialize
-_JSON_DECODE = JSONSerializer.deserialize
-_ENTITY_DECODERS = GraphEntityDictSerializer._ent_type_decoder.copy()
-
-
-def uses_stock_json(decoder: GraphEntityDictSerializer) -> bool:
-    codec = decoder.serializer
-    return (
-        type(decoder) is GraphEntityDictSerializer
-        and type(codec) is JSONSerializer
-        and getattr(decoder.deserialize, "__func__", None) is _ENTITY_DECODE
-        and getattr(codec.deserialize, "__func__", None) is _JSON_DECODE
-        and decoder._ent_type_decoder == _ENTITY_DECODERS
-    )
 
 
 @dataclass(frozen=True, slots=True)

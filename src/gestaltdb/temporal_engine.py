@@ -30,12 +30,13 @@ if TYPE_CHECKING:
 
 from .horizons import HorizonInput, HorizonPolicy
 from .ingestion import IndexMaintenanceMode
-from .kvstores import LMDBStore, LMDBTransactionStore
+from .kvstores import LMDBReadSnapshotStore, LMDBStore, LMDBTransactionStore
 from .versioning import ClaimVersion, EdgeVersion, NodeVersion, TemporalCommit, TemporalOrphanReclaimResult, TemporalOrphanReport, TemporalVersion, TemporalVersionError, canonical_json_bytes
 from .temporal import TemporalInput, TemporalInstant, TemporalIntervalInput
 from ._graph.entities import Edge, GraphEntityDictSerializer, Node
-from ._graph.temporal_admission import AdmissionCatalogMemo, EXPERIMENT_ENV, uses_stock_json
+from ._graph.temporal_admission import AdmissionCatalogMemo, EXPERIMENT_ENV
 from ._graph.temporal_cache import CommitCache
+from ._graph.temporal_view_verification import ViewPrefixVerification, uses_stock_json
 from ._graph.temporal_types import Clock, ExactEntry, Hydrator, IndexState, IndexWriter, LiveStore, PointInput, RangeEntry, RecordCatalog, RetractionIdentity, TemporalReadSource, VersionWrite
 from ._graph import temporal_indexes as _temporal_indexes
 from ._graph import temporal_orphans as _temporal_orphans
@@ -93,6 +94,12 @@ class TemporalEngine:
             type(store) is LMDBStore and os.environ.get(EXPERIMENT_ENV) == "1" and uses_stock_json(entity_serializer)
         ) else None
         self._admission_catalog: AdmissionCatalogMemo | None = None
+        # Only the concrete LMDB + built-in JSON path shares semantic checks
+        # across snapshots. Custom/stateful decoders and other stores don't.
+        self._view_prefix_owner = ViewPrefixVerification() if (
+            type(store) is LMDBStore and uses_stock_json(entity_serializer)
+        ) else None
+        self._view_prefix_verification: ViewPrefixVerification | None = None
         self._index_validation = _temporal_indexes.SnapshotIndexValidation.for_store(store)
         self._state_key = _temporal_indexes.INDEX_STATE_KEY if state_key is None else state_key
         self._stale_key = _STALE_INDEXES_METADATA_KEY if stale_key is None else stale_key
@@ -131,6 +138,12 @@ class TemporalEngine:
         if self._admission_catalog is not None:
             self._admission_catalog.clear()
 
+    def _spawn_snapshot_scope(self, store: KVStore, *, store_path: Path | None) -> TemporalEngine:
+        child = self.rebound(store, store_path=store_path)
+        if type(store) is LMDBReadSnapshotStore and store.parent is self._store:
+            child._view_prefix_verification = self._view_prefix_owner
+        return child
+
     @property
     def store(self) -> KVStore:
         """The bound backend store; scope-owned, borrowed for this handle's lifetime."""
@@ -146,6 +159,8 @@ class TemporalEngine:
         self._commit_cache.clear()
         if self._admission_owner is not None:
             self._admission_owner.clear()
+        if self._view_prefix_owner is not None:
+            self._view_prefix_owner.clear()
         if self._index_validation is not None:
             self._index_validation.stamp = None
 
@@ -156,6 +171,8 @@ class TemporalEngine:
         self._commit_cache.discard_store(store)
         if self._admission_owner is not None and store is self._store:
             self._admission_owner.clear()
+        if self._view_prefix_owner is not None and store is self._store:
+            self._view_prefix_owner.clear()
 
     def reader(self) -> _temporal_reads.TemporalReader:
         """Return the store-bound historical read capability for this scope."""
@@ -170,6 +187,10 @@ class TemporalEngine:
             stale_key=self._stale_key,
             snapshot_validation=self._index_validation,
             admission_catalog=self._admission_catalog,
+            view_prefix_verification=(
+                self._view_prefix_verification
+                if self._view_prefix_verification is not None and uses_stock_json(self._entity_serializer) else None
+            ),
         )
 
     def history(self, *, hydrate: Hydrator | None = None, live_store: object = _UNSET) -> TemporalHistory:

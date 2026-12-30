@@ -275,6 +275,24 @@ to 22.11 s (nested stages). Summary, graph counts, gaps, index readiness, and
 captured blobs matched the off arm. Keep the experiment opt-in and confirm
 with repeated uninstrumented replays before making a release claim.
 
+### Native LMDB temporal view setup (#630)
+
+```bash
+uv run --extra lmdb python -m benchmarks.temporal_view_open --scratch /tmp/opencode
+```
+
+The probe varies the number and width of unrelated commits independently,
+holding the first and latest commits at one version each. It reports the first
+open and median repeated fresh opens for latest, explicit historical, and
+system-time selections. A separate pass counts descriptor, marker, and envelope
+reads, commit-cache lookups, and envelope decodes. It excludes opening the
+backend snapshot itself and any queries run in the yielded view.
+
+Eligible LMDB/JSON views reuse bounded validation evidence, not decoded history
+or a visibility decision. They still read and verify unchanged bytes on every
+open. First opens, wide selected commits, and history outside the memo's bounds
+can still incur full decoding. The prefix walk remains linear in stored bytes.
+
 ### Commit metadata after a same-scope history lookup (#616)
 
 ```bash

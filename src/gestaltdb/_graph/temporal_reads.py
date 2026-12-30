@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Iterator, Mapping, cast
 if TYPE_CHECKING:
     from ..kvstores import KVStore
     from ..readview import GraphReadView
+    from .temporal_view_verification import ViewPrefixVerification
 
 from ..epistemic import Claim
 from ..horizons import HorizonInput, HorizonPolicy, deserialize_horizons_header, resolve_horizon_policy
@@ -55,7 +56,8 @@ from .temporal_keys import (
     temporal_visible_key,
 )
 from .temporal_sequence import read_temporal_sequence
-from .temporal_admission import AdmissionCatalogMemo, uses_stock_json
+from .temporal_admission import AdmissionCatalogMemo
+from .temporal_view_verification import uses_stock_json
 from .temporal_cache import CommitCache, CommitCacheEntry
 from .entities import Edge, GraphEntityDictSerializer, Node
 from .temporal_types import PointInput, TemporalReadSource, VersionFields, VersionT
@@ -84,12 +86,41 @@ class TemporalReader:
     stale_key: bytes
     snapshot_validation: _temporal_indexes.SnapshotIndexValidation | None = None
     admission_catalog: AdmissionCatalogMemo | None = None
+    view_prefix_verification: ViewPrefixVerification | None = None
 
     def ensure_indexes(self, horizon: int, *, require_horizons: bool = False) -> None:
         _temporal_indexes.ensure_temporal_indexes(
             self.store, self.state_key, self.stale_key, horizon,
             require_horizons=require_horizons, snapshot_validation=self.snapshot_validation,
         )
+
+    def _visible_view_marker(self, commit_id: int) -> bytes | None:
+        """Verify a prefix member for view provenance, without checking supersession."""
+        verification = self.view_prefix_verification
+        key = (id(self.store), commit_id)
+        prior = None
+        if verification is not None:
+            try:
+                warm = verification.recheck(self.store, commit_id)
+            except BaseException:
+                self.commit_cache.clear()
+                raise
+            if warm is not None:
+                return warm
+            prior = self.commit_cache.lookup(key)
+        commit = self.get_commit_cached(commit_id, _validate_supersession=False)
+        if commit is None:
+            return None
+        marker = self.store.get_metadata(temporal_visible_key(commit_id))
+        if marker is None:
+            raise TemporalCorruptionError("temporal commit marker disappeared during view verification")
+        if verification is not None:
+            entry = self.commit_cache.lookup(key)
+            # Only publish evidence from a fresh decode, not cached values
+            # that could have been decoded before the stock-codec check.
+            if entry is not None and entry is not prior and entry.commit is commit:
+                verification.remember(commit_id, marker, entry.envelope_digests)
+        return marker
 
     # -- version decoding ---------------------------------------------
 
@@ -737,12 +768,12 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
     latest = 0
     markers = []
     for commit_id in range(1, allocated + 1):
-        if reader.get_commit_cached(commit_id, _validate_supersession=False) is None:
+        marker_candidate = reader._visible_view_marker(commit_id)
+        if marker_candidate is None:
             if reader.store.get_metadata(temporal_commit_key(commit_id)) is None:
                 continue
             break
-        marker_candidate = reader.store.get_metadata(temporal_visible_key(commit_id))
-        markers.append(commit_id.to_bytes(8, "big") + cast(bytes, marker_candidate))
+        markers.append(commit_id.to_bytes(8, "big") + marker_candidate)
         latest = commit_id
     if system_time is not None:
         through_commit = min(

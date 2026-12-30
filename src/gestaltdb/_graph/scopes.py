@@ -10,6 +10,7 @@ Shared with the parent (deliberate):
 - database identity, manifest, store path, backend/serializer names
 - temporal writer coordination (one database-wide writer guard via the engine)
 - serializer instance and index *configuration* (copied as new sets)
+- bounded digest evidence for eligible LMDB view opens (rechecked by every child)
 
 Store-bound (never inherited from the live graph):
 
@@ -135,7 +136,6 @@ def configure_snapshot_child(parent: GraphDB, child: GraphDB) -> None:
         _NODE_PROPERTY_INDEXES_METADATA_KEY,
     )
 
-    del parent  # ownership is explicit: only the snapshot-bound child is read.
     child.indexed_node_properties = set(
         child._load_property_index_metadata(_NODE_PROPERTY_INDEXES_METADATA_KEY)
     )
@@ -148,7 +148,6 @@ def configure_snapshot_child(parent: GraphDB, child: GraphDB) -> None:
     child._edge_repository = None
     # Snapshot scopes get a fresh commit cache (like transactions); the live
     # parent's entries stay warm and snapshot lookups never poison them.
-    child.temporal = child.temporal.rebound(
-        child.store, store_path=child._store_path)
+    child.temporal = parent.temporal._spawn_snapshot_scope(child.store, store_path=child._store_path)
     child.epistemic = child.epistemic.rebound(child.temporal)
     child.rules = child.rules.rebound(child.temporal)
