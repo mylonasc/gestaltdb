@@ -6,12 +6,22 @@
 
 - Reuse decoded commit records between history and metadata lookups within the
   same store scope (#616). Supersession checks still run when required, and
-  live handles and writer transactions still recheck stored bytes. Public
-  payloads remain detached; no API or storage format changed.
+  live handles and writer transactions still recheck stored bytes.
+- Skip decoding unchanged historical payloads when opening fresh LMDB temporal
+  views on the same handle with the built-in JSON decoder (#630). The first
+  open still validates the full prefix, and later opens still verify stored
+  markers, descriptors, and envelopes.
 - Update the temporal commit cache's serialized byte total incrementally
   instead of recounting all retained commits on each insertion (#627).
-  Cache limits, scope, and historical integrity checks are unchanged. A
-  verified version-ID miss still scans the requested canonical history.
+- Add `graph.temporal.get_temporal_commit_metadata(commit_id)` for immutable,
+  validated audit metadata without returning or copying version payloads.
+- Add an experimental LMDB/JSON writer catalog
+  (`GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1`, off by default) that avoids
+  redundant decoding on verified retry-ID misses and eligible grouped reads
+  (#627). Misses still check canonical history and detect omitted locators.
+
+Public version payloads remain detached. No storage format changed and no
+migration is required.
 
 ## 0.18.2 — Temporal read performance
 
