@@ -55,7 +55,7 @@ from .temporal_keys import (
     temporal_visible_key,
 )
 from .temporal_sequence import read_temporal_sequence
-from .temporal_cache import CommitCache
+from .temporal_cache import CommitCache, CommitCacheEntry
 from .entities import Edge, GraphEntityDictSerializer, Node
 from .temporal_types import PointInput, TemporalReadSource, VersionFields, VersionT
 
@@ -224,20 +224,20 @@ class TemporalReader:
                            _validate_supersession: bool) -> TemporalCommit | None:
         if isinstance(commit_id, bool) or not isinstance(commit_id, int) or commit_id < 1:
             raise ValueError("commit_id must be a positive integer")
-        cache_key = (id(self.store), commit_id, bool(_validate_supersession))
+        cache_key = (id(self.store), commit_id)
         cached = self.commit_cache.lookup(cache_key)
-        if cached is not None and cached[4] is not self.entity_serializer:
+        if cached is not None and (cached.store is not self.store or cached.decoder is not self.entity_serializer):
             self.commit_cache.discard(cache_key)
             cached = None
         identity = getattr(self.store, "snapshot_identity", None)
-        if (
-            cached is not None
-            and cached[0] is self.store
-            and identity is not None
-            and identity.verifiable
-            and identity.sequence is not None
-        ):
-            return cached[3]
+        pinned = identity is not None and identity.verifiable and identity.sequence is not None
+        if cached is not None and pinned:
+            # Indexed history reads and commit/metadata reads share the decoded
+            # records, but only the latter may require supersession validation.
+            if _validate_supersession and not cached.snapshot_supersession_validated:
+                self._verify_supersession(cached.commit)
+                self.commit_cache.mark_snapshot_supersession_validated(cache_key, cached)
+            return cached.commit
         descriptor_payload = self.store.get_metadata(temporal_commit_key(commit_id))
         marker = self.store.get_metadata(temporal_visible_key(commit_id))
         if marker is None:
@@ -245,40 +245,20 @@ class TemporalReader:
             return None
         if descriptor_payload is None or marker != hashlib.sha256(descriptor_payload).digest():
             raise TemporalCorruptionError("temporal commit marker does not match its descriptor")
-        if cached is not None and cached[0] is self.store and cached[1] == descriptor_payload:
+        if cached is not None and cached.descriptor == descriptor_payload:
             # Descriptor unchanged; verify live envelopes against its digests
             # without retaining them. Cached versions stay valid; only
             # supersession targets can change on mutable stores.
             # Digests were validated with this exact descriptor on admission.
             # Retaining their compact binary form avoids reparsing the full
             # JSON catalog on every target lookup; live records still hash.
-            for ordinal, expected_digest in enumerate(cached[5]):
+            for ordinal, expected_digest in enumerate(cached.envelope_digests):
                 envelope = self.store.get_metadata(temporal_record_key(commit_id, ordinal))
                 if envelope is None or hashlib.sha256(envelope).digest() != expected_digest:
                     raise TemporalCorruptionError("temporal commit record is missing or corrupt")
-            cached_commit = cached[3]
-            if not _validate_supersession or not any(
-                v.supersedes_version_id for v in cached_commit.versions
-            ):
-                return cached_commit
-            distinct_targets = list(
-                dict.fromkeys(
-                    version.supersedes_version_id
-                    for version in cached_commit.versions
-                    if version.supersedes_version_id is not None
-                )
-            )
-            if distinct_targets:
-                targets = self.get_versions_through_batch(distinct_targets, commit_id - 1)
-                for version in cached_commit.versions:
-                    if version.supersedes_version_id is None:
-                        continue
-                    target = targets[normalize_version_id(version.supersedes_version_id)]
-                    if target is None:
-                        raise TemporalCorruptionError("temporal version supersedes a missing version")
-                    if type(target) is not type(version) or target.logical_id != version.logical_id:
-                        raise TemporalCorruptionError("temporal supersession kind or logical ID mismatch")
-            return cached_commit
+            if _validate_supersession:
+                self._verify_supersession(cached.commit)
+            return cached.commit
         try:
             descriptor = json.loads(descriptor_payload.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -334,25 +314,9 @@ class TemporalReader:
             if version.system_time != system_time:
                 raise TemporalCorruptionError("temporal version system time does not match its commit")
             versions.append(version)
-        if _validate_supersession:
-            distinct_targets = list(
-                dict.fromkeys(
-                    version.supersedes_version_id
-                    for version in versions
-                    if version.supersedes_version_id is not None
-                )
-            )
-            if distinct_targets:
-                targets = self.get_versions_through_batch(distinct_targets, commit_id - 1)
-                for version in versions:
-                    if version.supersedes_version_id is None:
-                        continue
-                    target = targets[normalize_version_id(version.supersedes_version_id)]
-                    if target is None:
-                        raise TemporalCorruptionError("temporal version supersedes a missing version")
-                    if type(target) is not type(version) or target.logical_id != version.logical_id:
-                        raise TemporalCorruptionError("temporal supersession kind or logical ID mismatch")
         commit = TemporalCommit(commit_id, system_time, metadata, tuple(versions))
+        if _validate_supersession:
+            self._verify_supersession(commit)
         # Include incoming occupancy and replacement before admission. A
         # single oversized commit is returned normally but never retained.
         incoming_bytes = len(descriptor_payload) + sum(sizes) + 32 * len(record_digests)
@@ -360,12 +324,34 @@ class TemporalReader:
             self.commit_cache.discard(cache_key)
         else:
             self.commit_cache.admit(
-                cache_key, (self.store, descriptor_payload, tuple(sizes), commit, self.entity_serializer,
-                            tuple(bytes.fromhex(digest) for digest in record_digests)),
+                cache_key, CommitCacheEntry(
+                    store=self.store, descriptor=descriptor_payload, envelope_sizes=tuple(sizes),
+                    commit=commit, decoder=self.entity_serializer,
+                    envelope_digests=tuple(bytes.fromhex(digest) for digest in record_digests),
+                    snapshot_supersession_validated=pinned and _validate_supersession,
+                ),
                 serialized_bytes=incoming_bytes, max_entries=_COMMIT_CACHE_MAX_ENTRIES,
                 max_bytes=_COMMIT_CACHE_MAX_BYTES,
             )
         return commit
+
+    def _verify_supersession(self, commit: TemporalCommit) -> None:
+        distinct_targets = list(dict.fromkeys(
+            version.supersedes_version_id
+            for version in commit.versions
+            if version.supersedes_version_id is not None
+        ))
+        if not distinct_targets:
+            return
+        targets = self.get_versions_through_batch(distinct_targets, commit.commit_id - 1)
+        for version in commit.versions:
+            if version.supersedes_version_id is None:
+                continue
+            target = targets[normalize_version_id(version.supersedes_version_id)]
+            if target is None:
+                raise TemporalCorruptionError("temporal version supersedes a missing version")
+            if type(target) is not type(version) or target.logical_id != version.logical_id:
+                raise TemporalCorruptionError("temporal supersession kind or logical ID mismatch")
 
     def iter_commits(self, *, through_commit: int | None = None) -> Iterator[TemporalCommit]:
         """Iterate visible commits in commit order, skipping incomplete commits."""

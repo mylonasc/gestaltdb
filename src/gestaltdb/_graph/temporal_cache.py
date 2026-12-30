@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, replace
 from threading import Lock
 from typing import TYPE_CHECKING, TypeAlias
 
@@ -12,8 +13,20 @@ if TYPE_CHECKING:
     from ..versioning import TemporalCommit
     from .entities import GraphEntityDictSerializer
 
-CommitCacheKey: TypeAlias = tuple[int, int, bool]
-CommitCacheEntry: TypeAlias = "tuple[KVStore, bytes, tuple[int, ...], TemporalCommit, GraphEntityDictSerializer, tuple[bytes, ...]]"
+CommitCacheKey: TypeAlias = tuple[int, int]
+
+
+@dataclass(frozen=True, slots=True)
+class CommitCacheEntry:
+    store: KVStore
+    descriptor: bytes
+    envelope_sizes: tuple[int, ...]
+    commit: TemporalCommit
+    decoder: GraphEntityDictSerializer
+    envelope_digests: tuple[bytes, ...]
+    snapshot_supersession_validated: bool = False
+
+
 _SizedEntry: TypeAlias = tuple[CommitCacheEntry, int]
 
 
@@ -44,6 +57,13 @@ class CommitCache(Mapping[CommitCacheKey, "CommitCacheEntry"]):
         value = self._entries.get(key)
         return None if value is None else value[0]
 
+    def mark_snapshot_supersession_validated(self, key: CommitCacheKey, entry: CommitCacheEntry) -> None:
+        """Upgrade the exact retained entry without changing occupancy or FIFO order."""
+        with self._lock:
+            value = self._entries.get(key)
+            if value is not None and value[0] is entry:
+                self._entries[key] = replace(entry, snapshot_supersession_validated=True), value[1]
+
     @property
     def serialized_bytes(self) -> int:
         with self._lock:
@@ -66,7 +86,7 @@ class CommitCache(Mapping[CommitCacheKey, "CommitCacheEntry"]):
         with self._lock:
             entries = tuple(self._entries.items())
             for key, (entry, _) in entries:
-                if entry[0] is store or key[0] == id(store):
+                if entry.store is store or key[0] == id(store):
                     self._discard_locked(key)
 
     def clear(self) -> None:
