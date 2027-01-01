@@ -1,7 +1,8 @@
 """Bounded targeted decoding and validated descriptor reuse for pinned snapshots.
 
-This module implements issue #636 for immutable ``LMDBReadSnapshotStore`` scopes
-using the stock JSON entity serializer. Untouched sibling ordinals in a commit
+This module implements issue #636 for immutable verifiable read snapshots
+(``LMDBReadSnapshotStore`` and transactional ``PyRexReadSnapshotStore``) using
+the stock JSON entity serializer. Untouched sibling ordinals in a commit
 are byte-authenticated (marker, descriptor schema, and every envelope SHA-256
 digest) once per commit per snapshot — either during ``open_temporal_view()``
 prefix verification or on first targeted access in that snapshot — while only

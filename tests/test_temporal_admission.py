@@ -7,18 +7,30 @@ from gestaltdb._graph import temporal_indexes as indexes
 from gestaltdb._graph.temporal_keys import _TEMPORAL_RECORD_PREFIX
 from gestaltdb._graph.temporal_reads import TemporalReader
 from gestaltdb.graphdb import GraphDB, Node
-from gestaltdb.kvstores import LMDBTransactionStore
+from gestaltdb.kvstores import LMDBTransactionStore, PyRexTransactionStore
 from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError, VersionOperation
 
 
 MISSING = "00000000-0000-4000-8000-000000000001"
 
 
-@pytest.fixture
-def graph(tmp_path, monkeypatch):
-    pytest.importorskip("lmdb")
+TX_BACKENDS = [
+    pytest.param(("lmdb", "lmdb", {}), id="lmdb"),
+    pytest.param(("pyrex", "pyrex", {"transactional": True}), id="pyrex-tx"),
+]
+
+
+@pytest.fixture(params=TX_BACKENDS)
+def graph(request, tmp_path, monkeypatch):
+    backend, module, options = request.param
+    pytest.importorskip(module)
     monkeypatch.setenv(admission.EXPERIMENT_ENV, "1")
-    with GraphDB.create(tmp_path / "graph", backend="lmdb", serializer="json") as db:
+    with GraphDB.create(
+        tmp_path / f"graph-{backend}",
+        backend=backend,
+        serializer="json",
+        backend_options=options,
+    ) as db:
         yield db
 
 
@@ -191,7 +203,12 @@ def test_linked_metadata_groups_target_verification_by_commit(graph, decodes, mo
     ], metadata={"audit": "correction"})
     _lookup(graph, 2)
     decodes.clear()
-    read = LMDBTransactionStore.get_metadata
+    tx_cls = (
+        PyRexTransactionStore
+        if type(graph.store).__name__ == "PyRexStore"
+        else LMDBTransactionStore
+    )
+    read = tx_cls.get_metadata
     reads = []
 
     def observe(store, key):
@@ -199,7 +216,7 @@ def test_linked_metadata_groups_target_verification_by_commit(graph, decodes, mo
             reads.append(key)
         return read(store, key)
 
-    monkeypatch.setattr(LMDBTransactionStore, "get_metadata", observe)
+    monkeypatch.setattr(tx_cls, "get_metadata", observe)
     with graph.transaction() as tx:
         assert tx.temporal.get_temporal_commit_metadata(2) == {"audit": "correction"}
     assert decodes.count(1) == 2

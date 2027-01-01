@@ -286,35 +286,43 @@ write admission to the metadata-only accessor. Graph counts and summary,
 index readiness, gaps, and captured blobs matched in all four runs. This
 measures one workload with the integration, not a general release speedup.
 
-### Native LMDB batch logical-history lookup (#635)
+### Native LMDB / transactional PyRex batch logical-history lookup (#635)
 
 ```bash
 uv run --extra lmdb python -m benchmarks.temporal_batch_history \
-  --commits 4 --width 2000 --batch-size 2000 --repeats 3
+  --backend lmdb --commits 4 --width 2000 --batch-size 2000 --repeats 3
+uv run --extra rocksdb python -m benchmarks.temporal_batch_history \
+  --backend pyrex-tx --commits 4 --width 1000 --batch-size 1000 --repeats 3
 ```
 
 Compares per-ID `iter_node_versions(lid)` loops against
-`iter_node_versions_batch(ids)` inside one LMDB writer transaction for 2,000
-fresh IDs and 2,000 existing IDs across 2,000-version commits. Local 3-repeat
-LMDB median: `fresh_ids` dropped from `3,785.05 → 36.91 ms` (102.6× speedup;
-`system_horizon` calls `2,000 → 1`); `existing_ids` dropped from
-`7,526.03 → 85.14 ms` (88.4× speedup; `system_horizon` calls `2,000 → 1`).
+`iter_node_versions_batch(ids)` inside one writer transaction for fresh IDs and
+existing IDs across wide commits. Local 3-repeat medians:
+- LMDB (`4×2,000`, `2,000` IDs): `fresh_ids` `3,785.05 → 36.91 ms` (102.6×);
+  `existing_ids` `7,526.03 → 85.14 ms` (88.4×); `system_horizon` `2,000 → 1`.
+- Transactional PyRex/RocksDB (`4×1,000`, `1,000` IDs): `fresh_ids`
+  `2,131.87 → 21.23 ms` (100.4×); `existing_ids` `4,187.64 → 41.67 ms`
+  (100.5×); `system_horizon` `1,000 → 1`.
 
-### Native LMDB read-snapshot targeted version decode (#636)
+### Native LMDB / transactional PyRex read-snapshot targeted version decode (#636)
 
 ```bash
 uv run --extra lmdb python -m benchmarks.temporal_snapshot_targeted_reads \
-  --commits 16 --width 2000 --repeats 5
+  --backend lmdb --commits 16 --width 2000 --repeats 5
+uv run --extra rocksdb python -m benchmarks.temporal_snapshot_targeted_reads \
+  --backend pyrex-tx --commits 16 --width 2000 --repeats 5
 ```
 
-Measures warm pinned LMDB `GraphReadView` hydration of 64 targeted locators
-plus 16 commit-metadata reads across 16 wide commits (2,000 versions each),
-comparing full-commit fallback against targeted snapshot decoding. Local
-5-repeat LMDB median: `497.09 → 27.13 ms` (18.3× speedup for `get_version_at`,
-18.5× for `get_versions_at`), `decode_version` calls `30,000 → 60` (500×
-reduction), and `commit_cache` occupancy `16 → 1` (no wide-commit thrashing).
+Measures warm pinned `GraphReadView` hydration of 64 targeted locators plus 16
+commit-metadata reads across 16 wide commits (2,000 versions each), comparing
+full-commit fallback against targeted snapshot decoding. Local 5-repeat medians:
+- LMDB: `497.09 → 27.13 ms` (18.3× `get_version_at`, 18.5× `get_versions_at`),
+  `decode_version` `30,000 → 60` (500×), `commit_cache` `16 → 1`.
+- Transactional PyRex/RocksDB: `537.71 → 27.45 ms` (19.6× `get_version_at`,
+  19.8× `get_versions_at`), `decode_version` `30,000 → 60` (500×),
+  `commit_cache` `16 → 1`.
 
-### Native LMDB temporal view setup (#630)
+### Native LMDB / transactional PyRex temporal view setup (#630)
 
 ```bash
 uv run --extra lmdb python -m benchmarks.temporal_view_open --scratch /tmp/opencode
@@ -327,19 +335,20 @@ system-time selections. A separate pass counts descriptor, marker, and envelope
 reads, commit-cache lookups, and envelope decodes. It excludes opening the
 backend snapshot itself and any queries run in the yielded view.
 
-Eligible LMDB/JSON views reuse bounded validation evidence, not decoded history
-or a visibility decision. When a fresh `LMDBReadSnapshotStore` from the same
-owning `LMDBStore` shares the exact LMDB MVCC transaction sequence (`txn.id()`)
-of a previously verified snapshot, LMDB guarantees identical underlying B-tree
-bytes, so verified prefix commits skip re-reading and re-hashing unchanged
-envelopes. Any LMDB write strictly advances `txn.id()`, restoring full byte
-re-verification on the next open; invalidating the commit cache also clears the
-verified sequence. Local 7-repeat LMDB benchmark at 128 commits × 16 versions
-(latest mode): repeated fresh opens dropped from `3.36 → 0.82 ms`, prefix
-`envelope_reads` from `2,019 → 1`, `descriptor_reads` from `129 → 1`, and
-`marker_reads` from `130 → 2`, staying flat across widths `1 / 8 / 16`
-(`0.79 / 0.73 / 0.82 ms`). First opens, post-write opens, wide selected commits,
-and history outside the memo's bounds still verify stored bytes.
+Eligible stock-JSON LMDB and verifiable transactional PyRex/RocksDB views reuse
+bounded validation evidence, not decoded history or a visibility decision. When
+a fresh verifiable read snapshot from the same owning parent store shares the
+exact MVCC transaction/snapshot sequence (`txn.id()` for LMDB, RocksDB snapshot
+sequence for transactional PyRex) of a previously verified snapshot, the backend
+guarantees identical underlying bytes, so verified prefix commits skip
+re-reading and re-hashing unchanged envelopes. Any write strictly advances the
+sequence, restoring full byte re-verification on the next open; invalidating the
+commit cache also clears the verified sequence. Local 7-repeat LMDB benchmark at
+128 commits × 16 versions (latest mode): repeated fresh opens dropped from
+`3.36 → 0.82 ms`, prefix `envelope_reads` from `2,019 → 1`, `descriptor_reads`
+from `129 → 1`, and `marker_reads` from `130 → 2`, staying flat across widths
+`1 / 8 / 16` (`0.79 / 0.73 / 0.82 ms`). First opens, post-write opens, wide
+selected commits, and history outside the memo's bounds still verify stored bytes.
 
 ### Commit metadata after a same-scope history lookup (#616)
 

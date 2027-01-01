@@ -21,10 +21,17 @@ from .temporal_decode_trace import trace_temporal_decodes
 _LMDB_OPTIONS = {"map_size": 512 * 1024 * 1024}
 
 
-def _seed(path: Path, commits: int, width: int) -> list[str]:
+def _backend_config(name: str) -> tuple[str, dict[str, object]]:
+    if name == "pyrex-tx":
+        return "pyrex", {"transactional": True}
+    return "lmdb", dict(_LMDB_OPTIONS)
+
+
+def _seed(path: Path, backend_name: str, commits: int, width: int) -> list[str]:
+    backend, options = _backend_config(backend_name)
     existing: list[str] = []
     with GraphDB.create(
-        path, backend="lmdb", serializer="json", backend_options=_LMDB_OPTIONS
+        path, backend=backend, serializer="json", backend_options=options
     ) as graph:
         for c in range(commits):
             writes = []
@@ -93,6 +100,7 @@ def _measure(graph: GraphDB, ids: list[str], *, batch: bool, repeats: int) -> di
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=("lmdb", "pyrex-tx"), default="lmdb")
     parser.add_argument("--commits", type=int, default=4)
     parser.add_argument("--width", type=int, default=1000)
     parser.add_argument("--batch-size", type=int, default=1000)
@@ -100,18 +108,20 @@ def main() -> None:
     parser.add_argument("--scratch", type=Path)
     args = parser.parse_args()
 
+    _, options = _backend_config(args.backend)
     with TemporaryDirectory(dir=args.scratch) as root:
         db_path = Path(root) / "graph"
-        existing = _seed(db_path, args.commits, args.width)
+        existing = _seed(db_path, args.backend, args.commits, args.width)
         fresh_ids = [f"fresh-{i}" for i in range(args.batch_size)]
         existing_ids = existing[: args.batch_size]
         results = []
-        with GraphDB.open(db_path, backend_options=_LMDB_OPTIONS) as graph:
+        with GraphDB.open(db_path, backend_options=options) as graph:
             for label, ids in (("fresh_ids", fresh_ids), ("existing_ids", existing_ids)):
                 single = _measure(graph, ids, batch=False, repeats=args.repeats)
                 batched = _measure(graph, ids, batch=True, repeats=args.repeats)
                 speedup = round(single["median_ms"] / max(batched["median_ms"], 1e-6), 2)
                 results.append({
+                    "backend": args.backend,
                     "workload": label,
                     "commits": args.commits,
                     "commit_width": args.width,

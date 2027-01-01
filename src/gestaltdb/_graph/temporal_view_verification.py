@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import TYPE_CHECKING
 
-from ..kvstores import LMDBReadSnapshotStore, LMDBStore
+from ..kvstores import LMDBReadSnapshotStore, LMDBStore, PyRexReadSnapshotStore, PyRexStore
 from ..serializers import JSONSerializer
 from ..versioning import TemporalCorruptionError
 from .entities import GraphEntityDictSerializer
@@ -47,17 +47,18 @@ class _VerifiedCommit:
 class ViewPrefixVerification:
     """Remember full decode validation, never visibility or decoded values.
 
-    When a fresh ``LMDBReadSnapshotStore`` from the owning ``LMDBStore`` shares
-    the exact LMDB MVCC transaction sequence (``txn.id()``) of an already
-    verified snapshot, LMDB guarantees the underlying B-tree state is identical,
-    so previously verified prefix members can be reused without re-hashing
-    unchanged envelopes. Any write to LMDB strictly advances ``txn.id()``, at
-    which point every cached hit re-reads the marker, descriptor, and every
-    envelope in the new snapshot; a changed descriptor requires full validation.
-    Retained evidence is bounded per handle.
+    When a fresh verifiable read snapshot (``LMDBReadSnapshotStore`` or
+    transactional ``PyRexReadSnapshotStore``) from the owning parent store
+    shares the exact MVCC transaction/snapshot sequence of an already verified
+    snapshot, the backend guarantees identical underlying state, so previously
+    verified prefix members can be reused without re-hashing unchanged
+    envelopes. Any write strictly advances the sequence, at which point every
+    cached hit re-reads the marker, descriptor, and every envelope in the new
+    snapshot; a changed descriptor requires full validation. Retained evidence
+    is bounded per handle.
     """
 
-    def __init__(self, parent: LMDBStore | None = None) -> None:
+    def __init__(self, parent: LMDBStore | PyRexStore | None = None) -> None:
         self._parent = parent
         self._commits: dict[int, _VerifiedCommit] = {}
         self._digest_bytes = 0
@@ -81,7 +82,7 @@ class ViewPrefixVerification:
     def _snapshot_sequence(self, store: KVStore) -> int | None:
         if (
             self._parent is not None
-            and type(store) is LMDBReadSnapshotStore
+            and (type(store) is LMDBReadSnapshotStore or type(store) is PyRexReadSnapshotStore)
             and store.parent is self._parent
         ):
             identity = store.snapshot_identity

@@ -13,16 +13,20 @@
   order without caching horizons across subsequent writes (#635).
 - Add targeted single-version and grouped locator decoding (`get_version_at`,
   `get_versions_at`, indexed history reads, and `GraphReadView` / snapshot
-  `get_temporal_commit_metadata`) on immutable stock-JSON LMDB read snapshots
+  `get_temporal_commit_metadata`) on immutable stock-JSON verifiable read
+  snapshots (`LMDBReadSnapshotStore` and transactional `PyRexReadSnapshotStore`)
   backed by a snapshot-scoped bounded descriptor cache (#636). Sibling envelope
   existence and SHA-256 digests are authenticated once per commit per snapshot
   while only requested ordinals are semantically decoded; metadata-only reads
   skip full-commit decoding only when prior full validation of the exact commit
   marker proved no supersession links exist.
-- Reuse LMDB MVCC sequence-verified (`txn.id()`) view prefixes across repeated
-  fresh `open_read_view()` calls on unchanged LMDB snapshots so prefix reads
-  stay O(1) until any write advances `txn.id()` or the cache is invalidated
-  (#630).
+- Reuse MVCC sequence-verified view prefixes across repeated fresh
+  `open_read_view()` calls on unchanged LMDB (`txn.id()`) and transactional
+  PyRex/RocksDB (`snapshot_identity.sequence`) snapshots so prefix reads stay
+  O(1) until any write advances the sequence or the cache is invalidated (#630).
+- Extend the opt-in verified writer admission catalog
+  (`GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1`, off by default) to transactional
+  PyRex/RocksDB writer transactions alongside LMDB (#627).
 - Speed up detached `Node`/`Edge` payload cloning in `TemporalReader.copy_payload`
   while preserving full mutation isolation, subclass/extra-attribute parity, and
   cyclic-container `deepcopy` fallback.

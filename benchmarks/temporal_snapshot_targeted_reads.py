@@ -18,10 +18,17 @@ from gestaltdb.versioning import NodeVersionWrite
 _LMDB_OPTIONS = {"map_size": 512 * 1024 * 1024}
 
 
-def _seed(path: Path, commits: int, width: int) -> list[tuple[int, int, str]]:
+def _backend_config(name: str) -> tuple[str, dict[str, object]]:
+    if name == "pyrex-tx":
+        return "pyrex", {"transactional": True}
+    return "lmdb", dict(_LMDB_OPTIONS)
+
+
+def _seed(path: Path, backend_name: str, commits: int, width: int) -> list[tuple[int, int, str]]:
+    backend, options = _backend_config(backend_name)
     targets: list[tuple[int, int, str]] = []
     with GraphDB.create(
-        path, backend="lmdb", serializer="json", backend_options=_LMDB_OPTIONS
+        path, backend=backend, serializer="json", backend_options=options
     ) as graph:
         for c in range(commits):
             writes = [
@@ -136,16 +143,18 @@ def _measure(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=("lmdb", "pyrex-tx"), default="lmdb")
     parser.add_argument("--commits", type=int, default=16)
     parser.add_argument("--width", type=int, default=2000)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--scratch", type=Path)
     args = parser.parse_args()
 
+    _, options = _backend_config(args.backend)
     with TemporaryDirectory(dir=args.scratch) as root:
         db_path = Path(root) / "graph"
-        targets = _seed(db_path, args.commits, args.width)
-        with GraphDB.open(db_path, backend_options=_LMDB_OPTIONS) as graph:
+        targets = _seed(db_path, args.backend, args.commits, args.width)
+        with GraphDB.open(db_path, backend_options=options) as graph:
             baseline = _measure(
                 graph, targets, targeted_enabled=False, use_batch_locators=False, repeats=args.repeats
             )
@@ -156,6 +165,7 @@ def main() -> None:
                 graph, targets, targeted_enabled=True, use_batch_locators=True, repeats=args.repeats
             )
     summary = {
+        "backend": args.backend,
         "commits": args.commits,
         "commit_width": args.width,
         "baseline_full_commit": baseline,

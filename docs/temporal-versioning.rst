@@ -58,7 +58,8 @@ immutable mapping, or ``None`` for an invisible commit, with the same integrity
 and supersession checks as a full commit read. It does not return or copy
 node/edge payloads.
 
-On immutable ``LMDBReadSnapshotStore`` read snapshots using the built-in JSON
+On immutable verifiable read snapshots (``LMDBReadSnapshotStore`` and
+transactional ``PyRexReadSnapshotStore``) using the built-in JSON
 serializer, targeted reads (``get_version_at``, ``get_versions_at``, indexed
 ``iter_*_versions`` and ``iter_*_versions_batch``) use a snapshot-local bounded
 descriptor cache to decode only the requested ordinal(s) instead of materializing
@@ -68,8 +69,8 @@ sibling envelopes are authenticated once per commit on that snapshot (either dur
 requested ordinals undergo full semantic version decoding. Metadata-only snapshot
 reads skip full-commit decoding only when prior full validation of the exact
 commit marker proved the commit has no supersession links; commits with
-supersession links still validate their targets. Custom or replaced serializers
-fall back to full commit validation.
+supersession links still validate their targets. Plain non-transactional PyRex
+and custom or replaced serializers fall back to full commit validation.
 
 Claim enumeration groups temporal locators by commit, amortizing these full
 checks over each group rather than each selected row. It resolves corrections

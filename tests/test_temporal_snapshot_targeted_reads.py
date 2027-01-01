@@ -13,7 +13,7 @@ from gestaltdb._graph.entities import Edge, Node
 from gestaltdb._graph.temporal_keys import _TEMPORAL_COMMIT_PREFIX, _TEMPORAL_RECORD_PREFIX
 from gestaltdb._graph.temporal_reads import TemporalReader
 from gestaltdb.graphdb import GraphDB
-from gestaltdb.kvstores import LMDBReadSnapshotStore
+from gestaltdb.kvstores import LMDBReadSnapshotStore, PyRexReadSnapshotStore
 from gestaltdb.versioning import (
     EdgeVersionWrite,
     NodeVersionWrite,
@@ -24,11 +24,33 @@ from gestaltdb.versioning import (
 )
 
 
-@pytest.fixture
-def graph(tmp_path):
-    pytest.importorskip("lmdb")
-    with GraphDB.create(tmp_path / "graph", backend="lmdb", serializer="json") as db:
+SNAPSHOT_BACKENDS = [
+    pytest.param(("lmdb", "lmdb", {}, LMDBReadSnapshotStore), id="lmdb"),
+    pytest.param(
+        ("pyrex", "pyrex", {"transactional": True}, PyRexReadSnapshotStore), id="pyrex-tx"
+    ),
+]
+
+
+@pytest.fixture(params=SNAPSHOT_BACKENDS)
+def graph(request, tmp_path):
+    backend, module, options, _snapshot_cls = request.param
+    pytest.importorskip(module)
+    with GraphDB.create(
+        tmp_path / f"graph-{backend}",
+        backend=backend,
+        serializer="json",
+        backend_options=options,
+    ) as db:
         yield db
+
+
+def _snapshot_store_cls(graph: GraphDB):
+    return (
+        PyRexReadSnapshotStore
+        if type(graph.store).__name__ == "PyRexStore"
+        else LMDBReadSnapshotStore
+    )
 
 
 @contextmanager
@@ -86,7 +108,8 @@ def test_snapshot_targeted_reads_decode_only_requested_versions_without_cache_th
         decoded.clear()
         descriptor_reads = 0
         record_reads = 0
-        orig_get = LMDBReadSnapshotStore.get_metadata
+        snapshot_cls = _snapshot_store_cls(graph)
+        orig_get = snapshot_cls.get_metadata
 
         def count_meta(store, key):
             nonlocal descriptor_reads, record_reads
@@ -96,7 +119,7 @@ def test_snapshot_targeted_reads_decode_only_requested_versions_without_cache_th
                 record_reads += 1
             return orig_get(store, key)
 
-        monkeypatch.setattr(LMDBReadSnapshotStore, "get_metadata", count_meta)
+        monkeypatch.setattr(snapshot_cls, "get_metadata", count_meta)
 
         # Read 1 targeted version from each of the first 9 wide commits (not in commit_cache).
         for c in range(9):
@@ -359,6 +382,22 @@ def test_snapshot_mutation_isolation_descriptor_bounds_and_full_scan_parity(grap
         assert [v.version_id for v in view.iter_edge_versions()] == [
             edge_commit.versions[0].version_id
         ]
+
+
+def test_plain_pyrex_does_not_enable_snapshot_or_admission_owners(tmp_path, monkeypatch):
+    pytest.importorskip("pyrex")
+    from gestaltdb._graph import temporal_admission as admission
+
+    monkeypatch.setenv(admission.EXPERIMENT_ENV, "1")
+    with GraphDB.create(
+        tmp_path / "plain_pyrex",
+        backend="pyrex",
+        serializer="json",
+        backend_options={"transactional": False},
+    ) as db:
+        assert db.temporal._view_prefix_owner is None
+        assert db.temporal._admission_owner is None
+        assert db.temporal._snapshot_descriptors is None
 
 
 def test_fast_payload_clone_preserves_detachment_cycles_and_subclasses():

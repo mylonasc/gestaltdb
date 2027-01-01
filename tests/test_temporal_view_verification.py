@@ -11,10 +11,22 @@ from gestaltdb.graphdb import GraphDB, Node
 from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError
 
 
-@pytest.fixture
-def graph(tmp_path):
-    pytest.importorskip("lmdb")
-    with GraphDB.create(tmp_path / "graph", backend="lmdb", serializer="json") as db:
+SNAPSHOT_BACKENDS = [
+    pytest.param(("lmdb", "lmdb", {}), id="lmdb"),
+    pytest.param(("pyrex", "pyrex", {"transactional": True}), id="pyrex-tx"),
+]
+
+
+@pytest.fixture(params=SNAPSHOT_BACKENDS)
+def graph(request, tmp_path):
+    backend, module, options = request.param
+    pytest.importorskip(module)
+    with GraphDB.create(
+        tmp_path / f"graph-{backend}",
+        backend=backend,
+        serializer="json",
+        backend_options=options,
+    ) as db:
         yield db
 
 
@@ -153,9 +165,9 @@ def test_prefix_evidence_respects_both_budgets(monkeypatch):
     assert memo._digest_bytes == 128
 
 
-def test_unchanged_lmdb_mvcc_sequence_skips_prefix_envelope_reads_until_write(graph, monkeypatch):
+def test_unchanged_mvcc_sequence_skips_prefix_envelope_reads_until_write(graph, monkeypatch):
     from gestaltdb._graph.temporal_keys import _TEMPORAL_RECORD_PREFIX
-    from gestaltdb.kvstores import LMDBReadSnapshotStore
+    from gestaltdb.kvstores import LMDBReadSnapshotStore, PyRexReadSnapshotStore
 
     _commit(graph, "first", width=1)
     _commit(graph, "middle", width=32)
@@ -165,7 +177,12 @@ def test_unchanged_lmdb_mvcc_sequence_skips_prefix_envelope_reads_until_write(gr
     expected = _fresh(graph)
 
     record_reads = 0
-    orig_get = LMDBReadSnapshotStore.get_metadata
+    snapshot_cls = (
+        PyRexReadSnapshotStore
+        if type(graph.store).__name__ == "PyRexStore"
+        else LMDBReadSnapshotStore
+    )
+    orig_get = snapshot_cls.get_metadata
 
     def count_records(store, key):
         nonlocal record_reads
@@ -173,7 +190,7 @@ def test_unchanged_lmdb_mvcc_sequence_skips_prefix_envelope_reads_until_write(gr
             record_reads += 1
         return orig_get(store, key)
 
-    monkeypatch.setattr(LMDBReadSnapshotStore, "get_metadata", count_records)
+    monkeypatch.setattr(snapshot_cls, "get_metadata", count_records)
 
     # Second fresh view at the exact same LMDB txn.id() skips all 32 unrelated prefix envelopes;
     # only the selected horizon commit (width=1) reads its envelope.
