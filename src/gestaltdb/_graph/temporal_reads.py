@@ -62,6 +62,7 @@ from .temporal_snapshot_reads import (
     clone_node_payload,
     parse_commit_descriptor,
     resolve_commit_ordinals_for_reader,
+    resolve_horizon_system_time_us,
     resolve_locators_batch_for_reader,
     resolve_snapshot_metadata,
 )
@@ -118,7 +119,7 @@ class TemporalReader:
         prior = None
         if verification is not None:
             try:
-                warm = verification.recheck_with_supersession(self.store, commit_id)
+                warm = verification.recheck_verified(self.store, commit_id)
             except BaseException:
                 self.commit_cache.clear()
                 if self.snapshot_descriptors is not None:
@@ -126,9 +127,11 @@ class TemporalReader:
                 verification.clear_verified_sequence()
                 raise
             if warm is not None:
-                warm_marker, has_sup = warm
+                warm_marker, has_sup, system_time_us = warm
                 if self._snapshot_descriptors_eligible() and self.snapshot_descriptors is not None:
-                    self.snapshot_descriptors.mark_verified(commit_id, has_supersession=has_sup)
+                    self.snapshot_descriptors.mark_verified(
+                        commit_id, has_supersession=has_sup, system_time_us=system_time_us
+                    )
                 return warm_marker
             prior = self.commit_cache.lookup(key)
         try:
@@ -145,6 +148,7 @@ class TemporalReader:
                 verification.clear_verified_sequence()
             raise TemporalCorruptionError("temporal commit marker disappeared during view verification")
         has_sup = any(version.supersedes_version_id is not None for version in commit.versions)
+        commit_time_us = commit.system_time.epoch_microseconds
         if verification is not None:
             entry = self.commit_cache.lookup(key)
             # Only publish evidence from a fresh decode, not cached values
@@ -152,10 +156,12 @@ class TemporalReader:
             if entry is not None and entry is not prior and entry.commit is commit:
                 verification.remember(
                     commit_id, marker, entry.envelope_digests,
-                    has_supersession=has_sup, store=self.store,
+                    has_supersession=has_sup, system_time_us=commit_time_us, store=self.store,
                 )
         if self._snapshot_descriptors_eligible() and self.snapshot_descriptors is not None:
-            self.snapshot_descriptors.mark_verified(commit_id, has_supersession=has_sup)
+            self.snapshot_descriptors.mark_verified(
+                commit_id, has_supersession=has_sup, system_time_us=commit_time_us
+            )
         return marker
 
     # -- version decoding ---------------------------------------------
@@ -646,9 +652,10 @@ class TemporalReader:
                 commit_id = int(encoded_commit_id, 16)
             except (TypeError, ValueError) as exc:
                 raise TemporalCorruptionError("invalid temporal system index value") from exc
-            if commit_id <= latest_visible and self.get_commit_cached(
-                commit_id, _validate_supersession=False
-            ) is not None:
+            if commit_id <= latest_visible and (
+                (snapshot_verified is not None and snapshot_verified.is_verified(commit_id))
+                or self.get_commit_cached(commit_id, _validate_supersession=False) is not None
+            ):
                 return commit_id
         return 0
 
@@ -735,6 +742,7 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
         reader.sequence_filename)
     latest = 0
     markers = []
+    marker_by_commit: dict[int, bytes] = {}
     for commit_id in range(1, allocated + 1):
         marker_candidate = reader._visible_view_marker(commit_id)
         if marker_candidate is None:
@@ -742,6 +750,7 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
                 continue
             break
         markers.append(commit_id.to_bytes(8, "big") + marker_candidate)
+        marker_by_commit[commit_id] = marker_candidate
         latest = commit_id
     if system_time is not None:
         through_commit = min(
@@ -756,17 +765,17 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
             raise ValueError("through_commit is newer than the latest visible commit")
         horizon = through_commit
     # Provenance uses the validated commit's system time, never its payloads.
-    commit = reader.get_commit_cached(horizon) if horizon else None
-    if horizon and commit is None:
-        raise ValueError("through_commit does not identify a visible commit")
-    marker = reader.store.get_metadata(temporal_visible_key(horizon)) if horizon else None
+    commit_system_time_us = resolve_horizon_system_time_us(reader, horizon)
+    marker = marker_by_commit.get(horizon) if horizon else None
+    if horizon and marker is None:
+        marker = reader.store.get_metadata(temporal_visible_key(horizon))
     visibility_digest = hashlib.sha256(b"".join(
         value for value in markers if int.from_bytes(value[:8], "big") <= horizon
     )).hexdigest()
     provenance = ReadViewProvenance(
         database_id=database_id,
         commit_horizon=horizon,
-        commit_system_time_us=None if commit is None else commit.system_time.epoch_microseconds,
+        commit_system_time_us=commit_system_time_us,
         commit_marker_sha256=None if marker is None else marker.hex(),
         visibility_sha256=visibility_digest,
         valid_time_us=instant.epoch_microseconds,
@@ -776,6 +785,4 @@ def open_temporal_view(graph: TemporalReadSource, reader: "TemporalReader", *, m
         serializer_format_version=manifest["serializer"]["format_version"],
         horizon_policy=policy,
     )
-    # Don't keep a decoded commit alive if the cache evicts it during the view.
-    del commit
     yield GraphReadView(graph, provenance)

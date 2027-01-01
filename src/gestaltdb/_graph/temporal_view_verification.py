@@ -42,6 +42,7 @@ class _VerifiedCommit:
     marker: bytes
     records: bytes
     has_supersession: bool = True
+    system_time_us: int | None = None
 
 
 class ViewPrefixVerification:
@@ -63,7 +64,7 @@ class ViewPrefixVerification:
         self._commits: dict[int, _VerifiedCommit] = {}
         self._digest_bytes = 0
         self._verified_seq: int | None = None
-        self._verified_seq_commits: dict[int, tuple[bytes, bool]] = {}
+        self._verified_seq_commits: dict[int, tuple[bytes, bool, int | None]] = {}
         self._lock = Lock()
 
     def clear(self) -> None:
@@ -91,13 +92,18 @@ class ViewPrefixVerification:
         return None
 
     def _record_verified_at_sequence_locked(
-        self, seq: int, commit_id: int, marker: bytes, has_supersession: bool
+        self,
+        seq: int,
+        commit_id: int,
+        marker: bytes,
+        has_supersession: bool,
+        system_time_us: int | None,
     ) -> None:
         if self._verified_seq != seq:
             self._verified_seq = seq
             self._verified_seq_commits.clear()
         if commit_id in self._verified_seq_commits or len(self._verified_seq_commits) < _MAX_COMMITS:
-            self._verified_seq_commits[commit_id] = (marker, has_supersession)
+            self._verified_seq_commits[commit_id] = (marker, has_supersession, system_time_us)
 
     def remember(
         self,
@@ -106,18 +112,23 @@ class ViewPrefixVerification:
         digests: tuple[bytes, ...],
         *,
         has_supersession: bool = True,
+        system_time_us: int | None = None,
         store: KVStore | None = None,
     ) -> None:
         cost = (1 + len(digests)) * _DIGEST_SIZE
         seq = None if store is None else self._snapshot_sequence(store)
         with self._lock:
             if seq is not None:
-                self._record_verified_at_sequence_locked(seq, commit_id, marker, has_supersession)
+                self._record_verified_at_sequence_locked(
+                    seq, commit_id, marker, has_supersession, system_time_us
+                )
             previous = self._commits.get(commit_id)
             if previous is not None and previous.marker == marker:
-                if previous.has_supersession and not has_supersession:
+                new_sup = previous.has_supersession and has_supersession
+                new_time = previous.system_time_us if previous.system_time_us is not None else system_time_us
+                if new_sup != previous.has_supersession or new_time != previous.system_time_us:
                     self._commits[commit_id] = _VerifiedCommit(
-                        previous.marker, previous.records, False
+                        previous.marker, previous.records, new_sup, new_time
                     )
                 return
             retained = self._digest_bytes
@@ -128,7 +139,7 @@ class ViewPrefixVerification:
             if (previous is None and len(self._commits) >= _MAX_COMMITS) or retained + cost > _MAX_DIGEST_BYTES:
                 return
             self._commits[commit_id] = _VerifiedCommit(
-                marker, b"".join(digests), has_supersession
+                marker, b"".join(digests), has_supersession, system_time_us
             )
             self._digest_bytes = retained + cost
 
@@ -140,10 +151,10 @@ class ViewPrefixVerification:
             return None
         return proof.has_supersession
 
-    def recheck_with_supersession(
+    def recheck_verified(
         self, store: KVStore, commit_id: int
-    ) -> tuple[bytes, bool] | None:
-        """Return ``(marker, has_supersession)`` or request ordinary validation."""
+    ) -> tuple[bytes, bool, int | None] | None:
+        """Return ``(marker, has_supersession, system_time_us)`` or request full validation."""
         seq = self._snapshot_sequence(store)
         with self._lock:
             if seq is not None and seq == self._verified_seq:
@@ -166,11 +177,18 @@ class ViewPrefixVerification:
         if seq is not None:
             with self._lock:
                 self._record_verified_at_sequence_locked(
-                    seq, commit_id, proof.marker, proof.has_supersession
+                    seq, commit_id, proof.marker, proof.has_supersession, proof.system_time_us
                 )
-        return proof.marker, proof.has_supersession
+        return proof.marker, proof.has_supersession, proof.system_time_us
+
+    def recheck_with_supersession(
+        self, store: KVStore, commit_id: int
+    ) -> tuple[bytes, bool] | None:
+        """Return ``(marker, has_supersession)`` or request ordinary validation."""
+        result = self.recheck_verified(store, commit_id)
+        return None if result is None else (result[0], result[1])
 
     def recheck(self, store: KVStore, commit_id: int) -> bytes | None:
         """Return a verified visible marker or request ordinary validation."""
-        result = self.recheck_with_supersession(store, commit_id)
+        result = self.recheck_verified(store, commit_id)
         return None if result is None else result[0]

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Skip decoding wide assertion-only horizon commits during warm
+  `open_read_view()` and `system_horizon(system_time=...)` on verifiable LMDB
+  and transactional PyRex/RocksDB snapshots when prior full validation of the
+  exact commit marker proved `has_supersession=False` (#630). Horizon commits
+  with supersession links still validate targets; plain PyRex and
+  custom/replaced serializers keep full validation.
+
 ## 0.18.4 — Temporal batch history and pinned snapshot read performance
 
 - Add transaction/snapshot-scoped batch logical-history lookups

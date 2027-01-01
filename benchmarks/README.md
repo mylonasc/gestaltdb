@@ -345,10 +345,14 @@ re-reading and re-hashing unchanged envelopes. Any write strictly advances the
 sequence, restoring full byte re-verification on the next open; invalidating the
 commit cache also clears the verified sequence. Local 7-repeat LMDB benchmark at
 128 commits × 16 versions (latest mode): repeated fresh opens dropped from
-`3.36 → 0.82 ms`, prefix `envelope_reads` from `2,019 → 1`, `descriptor_reads`
-from `129 → 1`, and `marker_reads` from `130 → 2`, staying flat across widths
-`1 / 8 / 16` (`0.79 / 0.73 / 0.82 ms`). First opens, post-write opens, wide
-selected commits, and history outside the memo's bounds still verify stored bytes.
+`3.36 → 0.51 ms`, with zero prefix or assertion-only horizon `envelope_reads`,
+`descriptor_reads`, `marker_reads`, or `envelope_decodes` (`0.51 / 0.50 / 0.51 ms`
+flat across widths `1 / 8 / 16`). For a 2,000-version wide latest assertion
+commit (`4×2,000`), repeated warm `open_read_view()` dropped from
+`30.51 → 0.45 ms` on LMDB (68.1×) and `33.62 → 0.44 ms` on transactional
+PyRex/RocksDB (75.9×), with `2,000 → 0` decodes. Horizon commits with
+supersession links still validate targets; first opens, post-write opens, and
+history outside the memo's bounds still verify stored bytes.
 
 ### Commit metadata after a same-scope history lookup (#616)
 
