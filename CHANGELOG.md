@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.18.6 — Verified temporal version misses
+
+- Skip repeated canonical-history scans for new version IDs in warm LMDB
+  transactions with stock JSON, using constant-size, sequence-bound proof
+  that the version index covers the requested history (#627, #639).
+- Preserve canonical verification when coverage cannot be proved, including
+  in PyRex writer transactions. Verifiable pinned PyRex read views can reuse
+  coverage at the same snapshot sequence.
+
+No storage format changed and no migration is required.
+
 ## 0.18.5 — Warm temporal view horizon performance
 
 - Skip decoding wide assertion-only horizon commits during warm
