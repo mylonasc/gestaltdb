@@ -1,10 +1,10 @@
 {
   "generated_from": {
-    "src/gestaltdb/epistemic_engine.py": "9ce7e8632d2dd6669ed72bfd0b06940f1695cf80182aaac6d9f84c53a6f6942d",
+    "src/gestaltdb/epistemic_engine.py": "dfea5142550e6de8b9e74cfd4e1fa8cf33e8fe5ee2a4548bf3b7cc19c8669fa1",
     "src/gestaltdb/graphdb.py": "0e264ab53e1003e240bff3674cabcdfea38e39d0d8eafb4eb40cdbe219cee86d",
     "src/gestaltdb/introspection.py": "ccf27b150f5d5fdf1e0f35d0b4bad5df184842399509e10070e8bd1a86a47f24",
     "src/gestaltdb/rules_engine.py": "c461f3e2a315c2713db91740dca4f1849444a19b4a4b6dfb2bcbc35db8d62921",
-    "src/gestaltdb/temporal_engine.py": "dd8b8204d1de815ca52cfc76b10706e8ba81d792aa9101d98d7561a074cf1254"
+    "src/gestaltdb/temporal_engine.py": "7bb399968b5f4cbe67f081c060a9f4288dee2eb7d0dcf5d5c77223acbc75a163"
   },
   "methods": [
     {
@@ -438,7 +438,7 @@
           "example": 1
         }
       ],
-      "line": 173,
+      "line": 182,
       "name": "epistemic.claim_status",
       "returns": "",
       "signature": "epistemic.claim_status(subject: str, predicate: str, object: object, **filters)",
@@ -461,7 +461,7 @@
     },
     {
       "examples": [],
-      "line": 180,
+      "line": 189,
       "name": "epistemic.entails",
       "returns": "",
       "signature": "epistemic.entails(view: GraphReadView, agent: str, proposition: object, mode: str, world: str, max_depth: int=4, max_states: int=1000, canonical_mapping: Any=None)",
@@ -470,7 +470,7 @@
     },
     {
       "examples": [],
-      "line": 159,
+      "line": 168,
       "name": "epistemic.get_claim_as_of",
       "returns": "",
       "signature": "epistemic.get_claim_as_of(claim_id: str, valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, hydrate: Hydrator | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -497,7 +497,16 @@
     },
     {
       "examples": [],
-      "line": 169,
+      "line": 159,
+      "name": "epistemic.iter_claim_versions_batch",
+      "returns": "",
+      "signature": "epistemic.iter_claim_versions_batch(claim_ids: Iterable[str], system_time: PointInput | None=None, through_commit: int | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
+      "summary": "Stream ``(claim_id, version)`` pairs for multiple claims with one horizon validation.",
+      "topic": "epistemic"
+    },
+    {
+      "examples": [],
+      "line": 178,
       "name": "epistemic.iter_claims_as_of",
       "returns": "",
       "signature": "epistemic.iter_claims_as_of(**filters)",
@@ -1564,7 +1573,7 @@
     },
     {
       "examples": [],
-      "line": 413,
+      "line": 466,
       "name": "temporal.commit_direct",
       "returns": "",
       "signature": "temporal.commit_direct(writes: Sequence[VersionWrite], metadata: Mapping[str, object], index_mode: str)",
@@ -1573,7 +1582,7 @@
     },
     {
       "examples": [],
-      "line": 240,
+      "line": 273,
       "name": "temporal.commit_key",
       "returns": "",
       "signature": "temporal.commit_key(commit_id: int)",
@@ -1587,7 +1596,7 @@
           "example": 5
         }
       ],
-      "line": 417,
+      "line": 470,
       "name": "temporal.commit_versions",
       "returns": "",
       "signature": "temporal.commit_versions(writes: Iterable[VersionWrite], metadata: Mapping[str, object] | None=None, index_mode: str | IndexMaintenanceMode='maintain')",
@@ -1596,7 +1605,7 @@
     },
     {
       "examples": [],
-      "line": 403,
+      "line": 456,
       "name": "temporal.committer",
       "returns": "",
       "signature": "temporal.committer()",
@@ -1605,7 +1614,7 @@
     },
     {
       "examples": [],
-      "line": 475,
+      "line": 528,
       "name": "temporal.correct_edge_version",
       "returns": "",
       "signature": "temporal.correct_edge_version(edge: Edge, supersedes_version_id: str, valid: TemporalIntervalInput | None=None, version_id: str | None=None, metadata: Mapping[str, object] | None=None, index_mode: str | IndexMaintenanceMode='maintain', horizons: Mapping[str, HorizonInput] | None=None, knowledge_time: HorizonInput | None=None)",
@@ -1614,7 +1623,7 @@
     },
     {
       "examples": [],
-      "line": 466,
+      "line": 519,
       "name": "temporal.correct_node_version",
       "returns": "",
       "signature": "temporal.correct_node_version(node: Node, supersedes_version_id: str, valid: TemporalIntervalInput | None=None, version_id: str | None=None, metadata: Mapping[str, object] | None=None, index_mode: str | IndexMaintenanceMode='maintain', horizons: Mapping[str, HorizonInput] | None=None, knowledge_time: HorizonInput | None=None)",
@@ -1623,7 +1632,7 @@
     },
     {
       "examples": [],
-      "line": 260,
+      "line": 293,
       "name": "temporal.decode_locator",
       "returns": "",
       "signature": "temporal.decode_locator(locator: bytes)",
@@ -1632,7 +1641,7 @@
     },
     {
       "examples": [],
-      "line": 235,
+      "line": 268,
       "name": "temporal.decode_sequence",
       "returns": "",
       "signature": "temporal.decode_sequence(payload: bytes)",
@@ -1641,7 +1650,7 @@
     },
     {
       "examples": [],
-      "line": 298,
+      "line": 331,
       "name": "temporal.decode_version",
       "returns": "",
       "signature": "temporal.decode_version(envelope: bytes)",
@@ -1650,7 +1659,7 @@
     },
     {
       "examples": [],
-      "line": 613,
+      "line": 666,
       "name": "temporal.delete_index_generation",
       "returns": "",
       "signature": "temporal.delete_index_generation(generation: int, through_commit: int)",
@@ -1659,7 +1668,7 @@
     },
     {
       "examples": [],
-      "line": 578,
+      "line": 631,
       "name": "temporal.ensure_indexes",
       "returns": "",
       "signature": "temporal.ensure_indexes(horizon: int)",
@@ -1668,7 +1677,7 @@
     },
     {
       "examples": [],
-      "line": 357,
+      "line": 410,
       "name": "temporal.entity_as_of",
       "returns": "",
       "signature": "temporal.entity_as_of(kind: Literal['node'], logical_id: str, valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, hydrate: Hydrator | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1677,7 +1686,7 @@
     },
     {
       "examples": [],
-      "line": 359,
+      "line": 412,
       "name": "temporal.entity_as_of",
       "returns": "",
       "signature": "temporal.entity_as_of(kind: Literal['edge'], logical_id: str, valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, hydrate: Hydrator | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1686,7 +1695,7 @@
     },
     {
       "examples": [],
-      "line": 361,
+      "line": 414,
       "name": "temporal.entity_as_of",
       "returns": "",
       "signature": "temporal.entity_as_of(kind: Literal['claim'], logical_id: str, valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, hydrate: Hydrator | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1695,7 +1704,7 @@
     },
     {
       "examples": [],
-      "line": 363,
+      "line": 416,
       "name": "temporal.entity_as_of",
       "returns": "",
       "signature": "temporal.entity_as_of(kind: str, logical_id: str, valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, hydrate: Hydrator | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1704,7 +1713,7 @@
     },
     {
       "examples": [],
-      "line": 364,
+      "line": 417,
       "name": "temporal.entity_as_of",
       "returns": "",
       "signature": "temporal.entity_as_of(kind: str, logical_id: str, valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, hydrate: Hydrator | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1713,7 +1722,7 @@
     },
     {
       "examples": [],
-      "line": 294,
+      "line": 327,
       "name": "temporal.get_commit_cached",
       "returns": "",
       "signature": "temporal.get_commit_cached(commit_id: int, _validate_supersession: bool=True)",
@@ -1727,7 +1736,7 @@
           "example": 1
         }
       ],
-      "line": 378,
+      "line": 431,
       "name": "temporal.get_edge_as_of",
       "returns": "",
       "signature": "temporal.get_edge_as_of(logical_id: str, valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, hydrate: Hydrator | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1736,7 +1745,7 @@
     },
     {
       "examples": [],
-      "line": 332,
+      "line": 369,
       "name": "temporal.get_edge_version",
       "returns": "",
       "signature": "temporal.get_edge_version(version_id: str, system_time: PointInput | None=None, through_commit: int | None=None)",
@@ -1750,7 +1759,7 @@
           "example": 2
         }
       ],
-      "line": 371,
+      "line": 424,
       "name": "temporal.get_node_as_of",
       "returns": "",
       "signature": "temporal.get_node_as_of(logical_id: str, valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, hydrate: Hydrator | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1759,7 +1768,7 @@
     },
     {
       "examples": [],
-      "line": 328,
+      "line": 365,
       "name": "temporal.get_node_version",
       "returns": "",
       "signature": "temporal.get_node_version(version_id: str, system_time: PointInput | None=None, through_commit: int | None=None)",
@@ -1768,7 +1777,7 @@
     },
     {
       "examples": [],
-      "line": 281,
+      "line": 314,
       "name": "temporal.get_temporal_commit",
       "returns": "",
       "signature": "temporal.get_temporal_commit(commit_id: int, _validate_supersession: bool=True)",
@@ -1777,7 +1786,7 @@
     },
     {
       "examples": [],
-      "line": 285,
+      "line": 318,
       "name": "temporal.get_temporal_commit_metadata",
       "returns": "",
       "signature": "temporal.get_temporal_commit_metadata(commit_id: int)",
@@ -1786,7 +1795,7 @@
     },
     {
       "examples": [],
-      "line": 306,
+      "line": 339,
       "name": "temporal.get_version",
       "returns": "",
       "signature": "temporal.get_version(version_id: str)",
@@ -1795,7 +1804,7 @@
     },
     {
       "examples": [],
-      "line": 310,
+      "line": 343,
       "name": "temporal.get_version_at",
       "returns": "",
       "signature": "temporal.get_version_at(locator: bytes)",
@@ -1804,7 +1813,7 @@
     },
     {
       "examples": [],
-      "line": 314,
+      "line": 351,
       "name": "temporal.get_version_through",
       "returns": "",
       "signature": "temporal.get_version_through(version_id: str, through_commit: int)",
@@ -1813,7 +1822,16 @@
     },
     {
       "examples": [],
-      "line": 318,
+      "line": 347,
+      "name": "temporal.get_versions_at",
+      "returns": "",
+      "signature": "temporal.get_versions_at(locators: Iterable[bytes])",
+      "summary": "Resolve distinct opaque index locators grouped by commit.",
+      "topic": "temporal"
+    },
+    {
+      "examples": [],
+      "line": 355,
       "name": "temporal.get_versions_through_batch",
       "returns": "",
       "signature": "temporal.get_versions_through_batch(version_ids: object, through_commit: int)",
@@ -1822,7 +1840,7 @@
     },
     {
       "examples": [],
-      "line": 584,
+      "line": 637,
       "name": "temporal.has_visible_history",
       "returns": "",
       "signature": "temporal.has_visible_history()",
@@ -1831,7 +1849,7 @@
     },
     {
       "examples": [],
-      "line": 196,
+      "line": 229,
       "name": "temporal.history",
       "returns": "",
       "signature": "temporal.history(hydrate: Hydrator | None=None, live_store: object=_UNSET)",
@@ -1840,7 +1858,7 @@
     },
     {
       "examples": [],
-      "line": 589,
+      "line": 642,
       "name": "temporal.index_entries",
       "returns": "",
       "signature": "temporal.index_entries(version: TemporalVersion, generation: int | None=None)",
@@ -1849,7 +1867,7 @@
     },
     {
       "examples": [],
-      "line": 559,
+      "line": 612,
       "name": "temporal.index_generation",
       "returns": "",
       "signature": "temporal.index_generation()",
@@ -1858,7 +1876,7 @@
     },
     {
       "examples": [],
-      "line": 555,
+      "line": 608,
       "name": "temporal.index_horizon",
       "returns": "",
       "signature": "temporal.index_horizon()",
@@ -1867,7 +1885,7 @@
     },
     {
       "examples": [],
-      "line": 564,
+      "line": 617,
       "name": "temporal.index_name",
       "returns": "",
       "signature": "temporal.index_name(index_name: str, generation: int)",
@@ -1876,7 +1894,7 @@
     },
     {
       "examples": [],
-      "line": 352,
+      "line": 405,
       "name": "temporal.interval_locators",
       "returns": "",
       "signature": "temporal.interval_locators(index_name: str, parts: list[bytes], instant: TemporalInstant)",
@@ -1885,7 +1903,7 @@
     },
     {
       "examples": [],
-      "line": 157,
+      "line": 181,
       "name": "temporal.invalidate_commit_cache",
       "returns": "",
       "signature": "temporal.invalidate_commit_cache()",
@@ -1894,7 +1912,7 @@
     },
     {
       "examples": [],
-      "line": 167,
+      "line": 193,
       "name": "temporal.invalidate_commit_cache_for_store",
       "returns": "",
       "signature": "temporal.invalidate_commit_cache_for_store(store: KVStore)",
@@ -1903,7 +1921,7 @@
     },
     {
       "examples": [],
-      "line": 153,
+      "line": 177,
       "name": "temporal.is_transaction_bound",
       "returns": "",
       "signature": "temporal.is_transaction_bound()",
@@ -1912,7 +1930,7 @@
     },
     {
       "examples": [],
-      "line": 343,
+      "line": 380,
       "name": "temporal.iter_edge_versions",
       "returns": "",
       "signature": "temporal.iter_edge_versions(logical_id: str | None=None, system_time: PointInput | None=None, through_commit: int | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1921,7 +1939,16 @@
     },
     {
       "examples": [],
-      "line": 392,
+      "line": 395,
+      "name": "temporal.iter_edge_versions_batch",
+      "returns": "",
+      "signature": "temporal.iter_edge_versions_batch(logical_ids: Iterable[str], system_time: PointInput | None=None, through_commit: int | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
+      "summary": "Stream ``(logical_id, version)`` pairs for multiple edges with one horizon validation.",
+      "topic": "temporal"
+    },
+    {
+      "examples": [],
+      "line": 445,
       "name": "temporal.iter_edges_as_of",
       "returns": "",
       "signature": "temporal.iter_edges_as_of(valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, edge_type: str | None=None, direction: str='out', source: str | None=None, target: str | None=None, hydrate: Hydrator | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1930,7 +1957,7 @@
     },
     {
       "examples": [],
-      "line": 336,
+      "line": 373,
       "name": "temporal.iter_node_versions",
       "returns": "",
       "signature": "temporal.iter_node_versions(logical_id: str | None=None, system_time: PointInput | None=None, through_commit: int | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1939,7 +1966,16 @@
     },
     {
       "examples": [],
-      "line": 385,
+      "line": 387,
+      "name": "temporal.iter_node_versions_batch",
+      "returns": "",
+      "signature": "temporal.iter_node_versions_batch(logical_ids: Iterable[str], system_time: PointInput | None=None, through_commit: int | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
+      "summary": "Stream ``(logical_id, version)`` pairs for multiple nodes with one horizon validation.",
+      "topic": "temporal"
+    },
+    {
+      "examples": [],
+      "line": 438,
       "name": "temporal.iter_nodes_as_of",
       "returns": "",
       "signature": "temporal.iter_nodes_as_of(valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, hydrate: Hydrator | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -1948,7 +1984,7 @@
     },
     {
       "examples": [],
-      "line": 302,
+      "line": 335,
       "name": "temporal.iter_temporal_commits",
       "returns": "",
       "signature": "temporal.iter_temporal_commits(through_commit: int | None=None)",
@@ -1957,7 +1993,7 @@
     },
     {
       "examples": [],
-      "line": 527,
+      "line": 580,
       "name": "temporal.list_orphans_locked",
       "returns": "",
       "signature": "temporal.list_orphans_locked(through_commit: int | None=None)",
@@ -1966,7 +2002,7 @@
     },
     {
       "examples": [],
-      "line": 531,
+      "line": 584,
       "name": "temporal.list_temporal_orphans",
       "returns": "",
       "signature": "temporal.list_temporal_orphans(through_commit: int | None=None)",
@@ -1975,7 +2011,7 @@
     },
     {
       "examples": [],
-      "line": 551,
+      "line": 604,
       "name": "temporal.load_index_state",
       "returns": "",
       "signature": "temporal.load_index_state()",
@@ -1984,7 +2020,7 @@
     },
     {
       "examples": [],
-      "line": 255,
+      "line": 288,
       "name": "temporal.locator",
       "returns": "",
       "signature": "temporal.locator(commit_id: int, ordinal: int)",
@@ -1998,7 +2034,7 @@
           "example": 1
         }
       ],
-      "line": 506,
+      "line": 559,
       "name": "temporal.migrate_time_indexed_edges",
       "returns": "",
       "signature": "temporal.migrate_time_indexed_edges(delete_legacy: bool=False, metadata: Mapping[str, object] | None=None, index_mode: str | IndexMaintenanceMode='maintain', delete_current_edge: Callable[[bytes], None] | None=None)",
@@ -2007,7 +2043,7 @@
     },
     {
       "examples": [],
-      "line": 275,
+      "line": 308,
       "name": "temporal.next_system_time",
       "returns": "",
       "signature": "temporal.next_system_time(previous: TemporalInstant | None)",
@@ -2021,7 +2057,7 @@
           "example": 2
         }
       ],
-      "line": 621,
+      "line": 674,
       "name": "temporal.open_read_view",
       "returns": "",
       "signature": "temporal.open_read_view(graph: TemporalReadSource, manifest: Mapping[str, Any], database_id: str, valid_time: PointInput, system_time: PointInput | None=None, through_commit: int | None=None, horizon_policy: HorizonPolicy | None=None, knowledge_horizon: HorizonInput | None=None)",
@@ -2030,7 +2066,7 @@
     },
     {
       "examples": [],
-      "line": 522,
+      "line": 575,
       "name": "temporal.orphan_details",
       "returns": "",
       "signature": "temporal.orphan_details(commit_id: int, descriptor_payload: bytes)",
@@ -2039,7 +2075,7 @@
     },
     {
       "examples": [],
-      "line": 573,
+      "line": 626,
       "name": "temporal.persist_index_state",
       "returns": "",
       "signature": "temporal.persist_index_state(commit_id: int, generation: int, pending_marker: tuple[int, bytes] | None=None)",
@@ -2053,7 +2089,7 @@
           "example": 5
         }
       ],
-      "line": 458,
+      "line": 511,
       "name": "temporal.put_edge_version",
       "returns": "",
       "signature": "temporal.put_edge_version(edge: Edge, valid: TemporalIntervalInput, version_id: str | None=None, metadata: Mapping[str, object] | None=None, index_mode: str | IndexMaintenanceMode='maintain', horizons: Mapping[str, HorizonInput] | None=None, knowledge_time: HorizonInput | None=None)",
@@ -2067,7 +2103,7 @@
           "example": 2
         }
       ],
-      "line": 450,
+      "line": 503,
       "name": "temporal.put_node_version",
       "returns": "",
       "signature": "temporal.put_node_version(node: Node, valid: TemporalIntervalInput, version_id: str | None=None, metadata: Mapping[str, object] | None=None, index_mode: str | IndexMaintenanceMode='maintain', horizons: Mapping[str, HorizonInput] | None=None, knowledge_time: HorizonInput | None=None)",
@@ -2076,7 +2112,7 @@
     },
     {
       "examples": [],
-      "line": 177,
+      "line": 205,
       "name": "temporal.reader",
       "returns": "",
       "signature": "temporal.reader()",
@@ -2085,7 +2121,7 @@
     },
     {
       "examples": [],
-      "line": 112,
+      "line": 124,
       "name": "temporal.rebound",
       "returns": "",
       "signature": "temporal.rebound(store: KVStore, store_path: str | Path | None=None)",
@@ -2094,7 +2130,7 @@
     },
     {
       "examples": [],
-      "line": 600,
+      "line": 653,
       "name": "temporal.rebuild_temporal_indexes",
       "returns": "",
       "signature": "temporal.rebuild_temporal_indexes(through_commit: int | None=None, write_indexes_fn: IndexWriter | None=None)",
@@ -2103,7 +2139,7 @@
     },
     {
       "examples": [],
-      "line": 541,
+      "line": 594,
       "name": "temporal.reclaim_temporal_orphans",
       "returns": "",
       "signature": "temporal.reclaim_temporal_orphans(through_commit: int)",
@@ -2112,7 +2148,7 @@
     },
     {
       "examples": [],
-      "line": 250,
+      "line": 283,
       "name": "temporal.record_key",
       "returns": "",
       "signature": "temporal.record_key(commit_id: int, ordinal: int)",
@@ -2121,7 +2157,7 @@
     },
     {
       "examples": [],
-      "line": 440,
+      "line": 493,
       "name": "temporal.require_retraction_identities",
       "returns": "",
       "signature": "temporal.require_retraction_identities(identities: Iterable[RetractionIdentity])",
@@ -2130,7 +2166,7 @@
     },
     {
       "examples": [],
-      "line": 269,
+      "line": 302,
       "name": "temporal.reserve_sequence",
       "returns": "",
       "signature": "temporal.reserve_sequence()",
@@ -2139,7 +2175,7 @@
     },
     {
       "examples": [],
-      "line": 495,
+      "line": 548,
       "name": "temporal.retract_edge_version",
       "returns": "",
       "signature": "temporal.retract_edge_version(logical_id: str, valid: TemporalIntervalInput | None=None, valid_from: TemporalInput | None=None, supersedes_version_id: str | None=None, reason: str | None=None, version_id: str | None=None, metadata: Mapping[str, object] | None=None, index_mode: str | IndexMaintenanceMode='maintain', horizons: Mapping[str, HorizonInput] | None=None, knowledge_time: HorizonInput | None=None)",
@@ -2148,7 +2184,7 @@
     },
     {
       "examples": [],
-      "line": 484,
+      "line": 537,
       "name": "temporal.retract_node_version",
       "returns": "",
       "signature": "temporal.retract_node_version(logical_id: str, valid: TemporalIntervalInput | None=None, valid_from: TemporalInput | None=None, supersedes_version_id: str | None=None, reason: str | None=None, version_id: str | None=None, metadata: Mapping[str, object] | None=None, index_mode: str | IndexMaintenanceMode='maintain', horizons: Mapping[str, HorizonInput] | None=None, knowledge_time: HorizonInput | None=None)",
@@ -2157,7 +2193,7 @@
     },
     {
       "examples": [],
-      "line": 264,
+      "line": 297,
       "name": "temporal.sequence",
       "returns": "",
       "signature": "temporal.sequence()",
@@ -2166,7 +2202,7 @@
     },
     {
       "examples": [],
-      "line": 129,
+      "line": 141,
       "name": "temporal.spawn_transaction_scope",
       "returns": "",
       "signature": "temporal.spawn_transaction_scope(store: KVStore)",
@@ -2175,7 +2211,7 @@
     },
     {
       "examples": [],
-      "line": 148,
+      "line": 172,
       "name": "temporal.store",
       "returns": "",
       "signature": "temporal.store()",
@@ -2184,7 +2220,7 @@
     },
     {
       "examples": [],
-      "line": 324,
+      "line": 361,
       "name": "temporal.system_horizon",
       "returns": "",
       "signature": "temporal.system_horizon(system_time: PointInput | None=None, through_commit: int | None=None)",
@@ -2193,7 +2229,7 @@
     },
     {
       "examples": [],
-      "line": 444,
+      "line": 497,
       "name": "temporal.version_id_exists",
       "returns": "",
       "signature": "temporal.version_id_exists(version_id: str)",
@@ -2202,7 +2238,7 @@
     },
     {
       "examples": [],
-      "line": 568,
+      "line": 621,
       "name": "temporal.visibility_checksum",
       "returns": "",
       "signature": "temporal.visibility_checksum(through_commit: int, pending_marker: tuple[int, bytes] | None=None)",
@@ -2211,7 +2247,7 @@
     },
     {
       "examples": [],
-      "line": 245,
+      "line": 278,
       "name": "temporal.visible_key",
       "returns": "",
       "signature": "temporal.visible_key(commit_id: int)",
@@ -2220,7 +2256,7 @@
     },
     {
       "examples": [],
-      "line": 212,
+      "line": 245,
       "name": "temporal.write_guard",
       "returns": "",
       "signature": "temporal.write_guard()",
@@ -2229,7 +2265,7 @@
     },
     {
       "examples": [],
-      "line": 594,
+      "line": 647,
       "name": "temporal.write_temporal_indexes",
       "returns": "",
       "signature": "temporal.write_temporal_indexes(versions: Sequence[TemporalVersion], commit_id: int, generation: int | None=None)",

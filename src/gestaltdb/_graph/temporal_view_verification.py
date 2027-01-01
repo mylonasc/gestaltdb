@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import TYPE_CHECKING
 
+from ..kvstores import LMDBReadSnapshotStore, LMDBStore, PyRexReadSnapshotStore, PyRexStore
 from ..serializers import JSONSerializer
 from ..versioning import TemporalCorruptionError
 from .entities import GraphEntityDictSerializer
@@ -40,33 +41,84 @@ def uses_stock_json(decoder: GraphEntityDictSerializer) -> bool:
 class _VerifiedCommit:
     marker: bytes
     records: bytes
+    has_supersession: bool = True
 
 
 class ViewPrefixVerification:
     """Remember full decode validation, never visibility or decoded values.
 
-    Each hit re-reads the marker, descriptor and every envelope in the new
-    snapshot. Matching their authenticated bytes lets the view skip decoding
-    history solely to assemble provenance. This is not an append-only trust
-    assumption: a changed descriptor requires normal verification, even on a
-    previously verified commit ID. Retained evidence is bounded per handle.
+    When a fresh verifiable read snapshot (``LMDBReadSnapshotStore`` or
+    transactional ``PyRexReadSnapshotStore``) from the owning parent store
+    shares the exact MVCC transaction/snapshot sequence of an already verified
+    snapshot, the backend guarantees identical underlying state, so previously
+    verified prefix members can be reused without re-hashing unchanged
+    envelopes. Any write strictly advances the sequence, at which point every
+    cached hit re-reads the marker, descriptor, and every envelope in the new
+    snapshot; a changed descriptor requires full validation. Retained evidence
+    is bounded per handle.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, parent: LMDBStore | PyRexStore | None = None) -> None:
+        self._parent = parent
         self._commits: dict[int, _VerifiedCommit] = {}
         self._digest_bytes = 0
+        self._verified_seq: int | None = None
+        self._verified_seq_commits: dict[int, tuple[bytes, bool]] = {}
         self._lock = Lock()
 
     def clear(self) -> None:
         with self._lock:
             self._commits.clear()
             self._digest_bytes = 0
+            self._verified_seq = None
+            self._verified_seq_commits.clear()
 
-    def remember(self, commit_id: int, marker: bytes, digests: tuple[bytes, ...]) -> None:
-        cost = (1 + len(digests)) * _DIGEST_SIZE
+    def clear_verified_sequence(self) -> None:
+        """Drop MVCC sequence-pinned prefix verification on error."""
         with self._lock:
+            self._verified_seq = None
+            self._verified_seq_commits.clear()
+
+    def _snapshot_sequence(self, store: KVStore) -> int | None:
+        if (
+            self._parent is not None
+            and (type(store) is LMDBReadSnapshotStore or type(store) is PyRexReadSnapshotStore)
+            and store.parent is self._parent
+        ):
+            identity = store.snapshot_identity
+            if identity.verifiable and identity.sequence is not None:
+                return identity.sequence
+        return None
+
+    def _record_verified_at_sequence_locked(
+        self, seq: int, commit_id: int, marker: bytes, has_supersession: bool
+    ) -> None:
+        if self._verified_seq != seq:
+            self._verified_seq = seq
+            self._verified_seq_commits.clear()
+        if commit_id in self._verified_seq_commits or len(self._verified_seq_commits) < _MAX_COMMITS:
+            self._verified_seq_commits[commit_id] = (marker, has_supersession)
+
+    def remember(
+        self,
+        commit_id: int,
+        marker: bytes,
+        digests: tuple[bytes, ...],
+        *,
+        has_supersession: bool = True,
+        store: KVStore | None = None,
+    ) -> None:
+        cost = (1 + len(digests)) * _DIGEST_SIZE
+        seq = None if store is None else self._snapshot_sequence(store)
+        with self._lock:
+            if seq is not None:
+                self._record_verified_at_sequence_locked(seq, commit_id, marker, has_supersession)
             previous = self._commits.get(commit_id)
             if previous is not None and previous.marker == marker:
+                if previous.has_supersession and not has_supersession:
+                    self._commits[commit_id] = _VerifiedCommit(
+                        previous.marker, previous.records, False
+                    )
                 return
             retained = self._digest_bytes
             if previous is not None:
@@ -75,21 +127,50 @@ class ViewPrefixVerification:
             # would thrash on every successive ascending scan of a long prefix.
             if (previous is None and len(self._commits) >= _MAX_COMMITS) or retained + cost > _MAX_DIGEST_BYTES:
                 return
-            self._commits[commit_id] = _VerifiedCommit(marker, b"".join(digests))
+            self._commits[commit_id] = _VerifiedCommit(
+                marker, b"".join(digests), has_supersession
+            )
             self._digest_bytes = retained + cost
 
-    def recheck(self, store: KVStore, commit_id: int) -> bytes | None:
-        """Return a verified visible marker or request ordinary validation."""
+    def known_supersession(self, commit_id: int, marker: bytes) -> bool | None:
+        """Return whether a previously decoded commit marker had supersession links."""
         with self._lock:
+            proof = self._commits.get(commit_id)
+        if proof is None or proof.marker != marker:
+            return None
+        return proof.has_supersession
+
+    def recheck_with_supersession(
+        self, store: KVStore, commit_id: int
+    ) -> tuple[bytes, bool] | None:
+        """Return ``(marker, has_supersession)`` or request ordinary validation."""
+        seq = self._snapshot_sequence(store)
+        with self._lock:
+            if seq is not None and seq == self._verified_seq:
+                fast = self._verified_seq_commits.get(commit_id)
+                if fast is not None:
+                    return fast
             proof = self._commits.get(commit_id)
         if proof is None or store.get_metadata(temporal_visible_key(commit_id)) != proof.marker:
             return None
         descriptor = store.get_metadata(temporal_commit_key(commit_id))
         if descriptor is None or hashlib.sha256(descriptor).digest() != proof.marker:
+            self.clear_verified_sequence()
             raise TemporalCorruptionError("temporal commit marker does not match its descriptor")
         for ordinal, offset in enumerate(range(0, len(proof.records), _DIGEST_SIZE)):
             envelope = store.get_metadata(temporal_record_key(commit_id, ordinal))
             expected = proof.records[offset:offset + _DIGEST_SIZE]
             if envelope is None or hashlib.sha256(envelope).digest() != expected:
+                self.clear_verified_sequence()
                 raise TemporalCorruptionError("temporal commit record is missing or corrupt")
-        return proof.marker
+        if seq is not None:
+            with self._lock:
+                self._record_verified_at_sequence_locked(
+                    seq, commit_id, proof.marker, proof.has_supersession
+                )
+        return proof.marker, proof.has_supersession
+
+    def recheck(self, store: KVStore, commit_id: int) -> bytes | None:
+        """Return a verified visible marker or request ordinary validation."""
+        result = self.recheck_with_supersession(store, commit_id)
+        return None if result is None else result[0]

@@ -596,6 +596,128 @@ def iter_edge_versions(
         through_commit=through_commit, policy=policy,
     )
 
+def _iter_versions_by_logical_ids_batch(
+    reader: TemporalReader,
+    kind: type[VersionT],
+    kind_byte: bytes,
+    logical_ids: Iterable[str],
+    *,
+    system_time: PointInput | None = None,
+    through_commit: int | None = None,
+    policy: HorizonPolicy = EMPTY_HORIZON_POLICY,
+) -> Iterator[tuple[str, VersionT]]:
+    if system_time is not None and through_commit is not None:
+        raise ValueError("provide either system_time or through_commit, not both")
+    if through_commit is not None and (
+        isinstance(through_commit, bool)
+        or not isinstance(through_commit, int)
+        or through_commit < 0
+    ):
+        raise ValueError("through_commit must be a non-negative integer")
+    if system_time is not None:
+        normalize_temporal_instant(system_time)
+    if isinstance(logical_ids, (str, bytes, bytearray)):
+        raise TypeError("logical_ids must be an iterable of logical IDs")
+    distinct = list(dict.fromkeys(normalize_logical_id(lid) for lid in logical_ids))
+
+    def _stream() -> Iterator[tuple[str, VersionT]]:
+        if not distinct:
+            return
+        horizon = reader.system_horizon(system_time=system_time, through_commit=through_commit)
+        reader.ensure_indexes(horizon, require_horizons=bool(policy.bounds))
+        if horizon == 0:
+            return
+        allowed = _horizon_allowed_locators(reader, policy)
+        if allowed is not None and not allowed:
+            return
+        generation = _temporal_indexes.index_state_generation(reader.store, reader.state_key)
+        index = _temporal_indexes.index_name(_temporal_indexes.LOGICAL_COMMIT_INDEX, generation)
+        end = temporal_locator(horizon, (1 << 32) - 1)
+        by_commit: dict[int, list[tuple[int, str]]] = {}
+        for logical_id in distinct:
+            for locator in reader.store.iter_range_index(
+                index,
+                [kind_byte, logical_id.encode("utf-8")],
+                None,
+                end,
+                True,
+                True,
+            ):
+                if allowed is not None and locator not in allowed:
+                    continue
+                commit_id, ordinal = decode_temporal_locator(locator)
+                by_commit.setdefault(commit_id, []).append((ordinal, logical_id))
+        if not by_commit:
+            return
+        for commit_id in sorted(by_commit):
+            hits = sorted(by_commit[commit_id])
+            ordinals = tuple(dict.fromkeys(ordinal for ordinal, _ in hits))
+            resolved = reader.resolve_commit_ordinals(commit_id, ordinals)
+            if resolved is None:
+                continue
+            for ordinal, logical_id in hits:
+                version = resolved[ordinal]
+                if not isinstance(version, kind) or version.logical_id != logical_id:
+                    raise TemporalCorruptionError(
+                        "temporal logical index locator does not match its authenticated version"
+                    )
+                if policy.matches(version.horizons):
+                    yield logical_id, version
+
+    return _stream()
+
+
+def iter_node_versions_batch(
+    reader: TemporalReader,
+    logical_ids: Iterable[str],
+    *,
+    system_time: PointInput | None = None,
+    through_commit: int | None = None,
+    horizon_policy: HorizonPolicy | None = None,
+    knowledge_horizon: HorizonInput | None = None,
+) -> Iterator[tuple[str, NodeVersion]]:
+    """Stream ``(logical_id, version)`` pairs for multiple nodes sharing one horizon check."""
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
+    return _iter_versions_by_logical_ids_batch(
+        reader, NodeVersion, b"n", logical_ids, system_time=system_time,
+        through_commit=through_commit, policy=policy,
+    )
+
+
+def iter_edge_versions_batch(
+    reader: TemporalReader,
+    logical_ids: Iterable[str],
+    *,
+    system_time: PointInput | None = None,
+    through_commit: int | None = None,
+    horizon_policy: HorizonPolicy | None = None,
+    knowledge_horizon: HorizonInput | None = None,
+) -> Iterator[tuple[str, EdgeVersion]]:
+    """Stream ``(logical_id, version)`` pairs for multiple edges sharing one horizon check."""
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
+    return _iter_versions_by_logical_ids_batch(
+        reader, EdgeVersion, b"e", logical_ids, system_time=system_time,
+        through_commit=through_commit, policy=policy,
+    )
+
+
+def iter_claim_versions_batch(
+    reader: TemporalReader,
+    claim_ids: Iterable[str],
+    *,
+    system_time: PointInput | None = None,
+    through_commit: int | None = None,
+    horizon_policy: HorizonPolicy | None = None,
+    knowledge_horizon: HorizonInput | None = None,
+) -> Iterator[tuple[str, ClaimVersion]]:
+    """Stream ``(claim_id, version)`` pairs for multiple claims sharing one horizon check."""
+    policy = resolve_horizon_policy(horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
+    return _iter_versions_by_logical_ids_batch(
+        reader, ClaimVersion, b"c", claim_ids, system_time=system_time,
+        through_commit=through_commit, policy=policy,
+    )
+
+
 def iter_claim_versions(
     reader: TemporalReader,
     claim_id: str | None = None,

@@ -51,10 +51,26 @@ cache avoids repeated decoding, not all backend I/O. Separate snapshot/store
 objects never share cache admission even when their GraphDB wrappers share the
 cache dictionary.
 
-Use ``graph.temporal.get_temporal_commit_metadata(commit_id)`` for audit reads
-that do not need version payloads. It returns a recursively immutable mapping,
-or ``None`` for an invisible commit, with the same integrity and supersession
-checks as a full commit read. It does not return or copy node/edge payloads.
+Use ``graph.temporal.get_temporal_commit_metadata(commit_id)`` (or
+``view.get_temporal_commit_metadata(commit_id)`` on a pinned ``GraphReadView``)
+for audit reads that do not need version payloads. It returns a recursively
+immutable mapping, or ``None`` for an invisible commit, with the same integrity
+and supersession checks as a full commit read. It does not return or copy
+node/edge payloads.
+
+On immutable verifiable read snapshots (``LMDBReadSnapshotStore`` and
+transactional ``PyRexReadSnapshotStore``) using the built-in JSON
+serializer, targeted reads (``get_version_at``, ``get_versions_at``, indexed
+``iter_*_versions`` and ``iter_*_versions_batch``) use a snapshot-local bounded
+descriptor cache to decode only the requested ordinal(s) instead of materializing
+full commits. Marker, descriptor schema, and SHA-256 existence/integrity of all
+sibling envelopes are authenticated once per commit on that snapshot (either during
+``open_read_view`` prefix verification or on first targeted access), while only
+requested ordinals undergo full semantic version decoding. Metadata-only snapshot
+reads skip full-commit decoding only when prior full validation of the exact
+commit marker proved the commit has no supersession links; commits with
+supersession links still validate their targets. Plain non-transactional PyRex
+and custom or replaced serializers fall back to full commit validation.
 
 Claim enumeration groups temporal locators by commit, amortizing these full
 checks over each group rather than each selected row. It resolves corrections
@@ -159,8 +175,15 @@ As-Of Resolution and Traversal
 
 ``get_node_version`` and ``get_edge_version`` retrieve visible versions by UUID.
 ``iter_node_versions`` and ``iter_edge_versions`` return append order and accept
-an optional system-time or commit horizon. ``iter_temporal_commits`` accepts a
-commit horizon.
+an optional system-time or commit horizon. ``iter_node_versions_batch``,
+``iter_edge_versions_batch``, and ``iter_claim_versions_batch`` (also exposed on
+``TemporalHistory`` and ``GraphReadView``) accept an iterable of logical IDs,
+share one ``system_horizon`` and ``ensure_indexes`` validation across the batch,
+group index hits by commit, and stream ``(logical_id, version)`` pairs in
+ascending ``(commit_id, commit_ordinal)`` order without caching horizons across
+subsequent writes in the same transaction. ``get_versions_at`` resolves distinct
+opaque locators grouped by commit. ``iter_temporal_commits`` accepts a commit
+horizon.
 
 ``get_node_as_of`` and ``get_edge_as_of`` select a logical entity at one valid
 instant and optional inclusive system horizon. Eligible versions are ordered by

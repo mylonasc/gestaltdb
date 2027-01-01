@@ -11,10 +11,22 @@ from gestaltdb.graphdb import GraphDB, Node
 from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError
 
 
-@pytest.fixture
-def graph(tmp_path):
-    pytest.importorskip("lmdb")
-    with GraphDB.create(tmp_path / "graph", backend="lmdb", serializer="json") as db:
+SNAPSHOT_BACKENDS = [
+    pytest.param(("lmdb", "lmdb", {}), id="lmdb"),
+    pytest.param(("pyrex", "pyrex", {"transactional": True}), id="pyrex-tx"),
+]
+
+
+@pytest.fixture(params=SNAPSHOT_BACKENDS)
+def graph(request, tmp_path):
+    backend, module, options = request.param
+    pytest.importorskip(module)
+    with GraphDB.create(
+        tmp_path / f"graph-{backend}",
+        backend=backend,
+        serializer="json",
+        backend_options=options,
+    ) as db:
         yield db
 
 
@@ -151,3 +163,53 @@ def test_prefix_evidence_respects_both_budgets(monkeypatch):
     memo.remember(1, b"b" * 32, (b"d" * 32, b"e" * 32))
     assert memo._commits[1].marker == b"\x01" * 32
     assert memo._digest_bytes == 128
+
+
+def test_unchanged_mvcc_sequence_skips_prefix_envelope_reads_until_write(graph, monkeypatch):
+    from gestaltdb._graph.temporal_keys import _TEMPORAL_RECORD_PREFIX
+    from gestaltdb.kvstores import LMDBReadSnapshotStore, PyRexReadSnapshotStore
+
+    _commit(graph, "first", width=1)
+    _commit(graph, "middle", width=32)
+    _commit(graph, "latest", width=1)
+
+    # First fresh view open populates MVCC sequence-pinned prefix verification.
+    expected = _fresh(graph)
+
+    record_reads = 0
+    snapshot_cls = (
+        PyRexReadSnapshotStore
+        if type(graph.store).__name__ == "PyRexStore"
+        else LMDBReadSnapshotStore
+    )
+    orig_get = snapshot_cls.get_metadata
+
+    def count_records(store, key):
+        nonlocal record_reads
+        if key.startswith(_TEMPORAL_RECORD_PREFIX):
+            record_reads += 1
+        return orig_get(store, key)
+
+    monkeypatch.setattr(snapshot_cls, "get_metadata", count_records)
+
+    # Second fresh view at the exact same LMDB txn.id() skips all 32 unrelated prefix envelopes;
+    # only the selected horizon commit (width=1) reads its envelope.
+    assert _fresh(graph) == expected
+    assert record_reads == 1
+
+    # Invalidating the cache clears the MVCC sequence shortcut and forces byte re-verification.
+    graph.temporal.invalidate_commit_cache()
+    record_reads = 0
+    assert _fresh(graph) == expected
+    assert record_reads == 34
+
+    # Any write advances LMDB txn.id(), forcing full byte recheck of the prefix on the next open.
+    _commit(graph, "appended", width=1)
+    record_reads = 0
+    assert _fresh(graph).commit_horizon == 4
+    assert record_reads == 35
+
+    # Subsequent open at the new unchanged txn.id() drops back to O(1) envelope reads.
+    record_reads = 0
+    assert _fresh(graph).commit_horizon == 4
+    assert record_reads == 1

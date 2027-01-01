@@ -486,6 +486,13 @@ class GraphReadView:
     def get_claim_version(self, version_id):
         return self._history.get_claim_version(version_id, through_commit=self.commit_horizon)
 
+    def get_temporal_commit_metadata(self, commit_id):
+        if isinstance(commit_id, bool) or not isinstance(commit_id, int) or commit_id < 1:
+            return self._history.get_temporal_commit_metadata(commit_id)
+        if commit_id > self.commit_horizon:
+            return None
+        return self._history.get_temporal_commit_metadata(commit_id)
+
     def iter_node_versions(self, logical_id=None, *, horizon_policy=None, knowledge_horizon=None):
         effective = self._effective_horizon(horizon_policy, knowledge_horizon)
         return self._history.iter_node_versions(
@@ -502,6 +509,24 @@ class GraphReadView:
         effective = self._effective_horizon(horizon_policy, knowledge_horizon)
         return self._history.iter_claim_versions(
             claim_id, through_commit=self.commit_horizon, horizon_policy=effective,
+        )
+
+    def iter_node_versions_batch(self, logical_ids, *, horizon_policy=None, knowledge_horizon=None):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
+        return self._history.iter_node_versions_batch(
+            logical_ids, through_commit=self.commit_horizon, horizon_policy=effective,
+        )
+
+    def iter_edge_versions_batch(self, logical_ids, *, horizon_policy=None, knowledge_horizon=None):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
+        return self._history.iter_edge_versions_batch(
+            logical_ids, through_commit=self.commit_horizon, horizon_policy=effective,
+        )
+
+    def iter_claim_versions_batch(self, claim_ids, *, horizon_policy=None, knowledge_horizon=None):
+        effective = self._effective_horizon(horizon_policy, knowledge_horizon)
+        return self._history.iter_claim_versions_batch(
+            claim_ids, through_commit=self.commit_horizon, horizon_policy=effective,
         )
 
     def get_node_as_of(self, logical_id, *, valid_time=None, horizon_policy=None, knowledge_horizon=None):

@@ -8,7 +8,7 @@ See the runnable capability example in ``docs/architecture.rst``.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
@@ -21,7 +21,7 @@ from ._graph.temporal_reads import TemporalReader
 from ._graph.temporal_types import Hydrator, LiveStore, PointInput
 from .epistemic import ClaimStatus
 from .horizons import HorizonInput, HorizonPolicy
-from .versioning import ClaimVersion, EdgeVersion, NodeVersion, TemporalCommit
+from .versioning import ClaimVersion, EdgeVersion, NodeVersion, TemporalCommit, TemporalVersion
 
 if TYPE_CHECKING:
     from .kvstores import KVStore
@@ -65,6 +65,14 @@ class TemporalHistory:
         return self._reader.get_commit(
             commit_id, _validate_supersession=_validate_supersession)
 
+    def get_temporal_commit_metadata(self, commit_id: int) -> Mapping[str, object] | None:
+        """Read immutable metadata for a validated visible commit."""
+        return self._reader.get_commit_metadata(commit_id)
+
+    def get_versions_at(self, locators: Iterable[bytes]) -> dict[bytes, TemporalVersion | None]:
+        """Resolve distinct opaque index locators grouped by commit."""
+        return self._reader.get_versions_at(locators)
+
     def iter_temporal_commits(self, *, through_commit: int | None = None) -> Iterator[TemporalCommit]:
         """Iterate visible commits through an optional allocation horizon."""
         return self._reader.iter_commits(through_commit=through_commit)
@@ -92,6 +100,18 @@ class TemporalHistory:
     def iter_claim_versions(self, claim_id: str | None = None, **horizon: Any) -> Iterator[ClaimVersion]:
         """Iterate all or one claim's version history."""
         return selection.iter_claim_versions(self._reader, claim_id, **horizon)
+
+    def iter_node_versions_batch(self, logical_ids: Iterable[str], **horizon: Any) -> Iterator[tuple[str, NodeVersion]]:
+        """Stream ``(logical_id, version)`` pairs for multiple nodes with one horizon check."""
+        return selection.iter_node_versions_batch(self._reader, logical_ids, **horizon)
+
+    def iter_edge_versions_batch(self, logical_ids: Iterable[str], **horizon: Any) -> Iterator[tuple[str, EdgeVersion]]:
+        """Stream ``(logical_id, version)`` pairs for multiple edges with one horizon check."""
+        return selection.iter_edge_versions_batch(self._reader, logical_ids, **horizon)
+
+    def iter_claim_versions_batch(self, claim_ids: Iterable[str], **horizon: Any) -> Iterator[tuple[str, ClaimVersion]]:
+        """Stream ``(claim_id, version)`` pairs for multiple claims with one horizon check."""
+        return selection.iter_claim_versions_batch(self._reader, claim_ids, **horizon)
 
     def get_node_as_of(self, logical_id: str, **point: Any) -> NodeVersion | None:
         """Resolve a node at a valid-time point and optional system horizon."""
