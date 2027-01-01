@@ -43,8 +43,11 @@ from ..versioning import (
     normalize_version_id,
 )
 from ..ingestion import IndexMaintenanceMode
+from ..kvstores import LMDBTransactionStore
 from . import index_maintenance as _index_maintenance
 from . import temporal_indexes as _temporal_indexes
+from .temporal_admission import AdmissionCatalogMemo, authorize_temporal_write
+from .temporal_view_verification import uses_stock_json
 from .entities import Edge, Node
 from .entities import GraphEntityDictSerializer
 from .temporal_types import Clock, EntityKind, PreparedWrite, RetractionIdentity, VersionWrite
@@ -307,95 +310,124 @@ class TemporalCommitter:
                 retraction_identities.add(identity)
 
         self.require_retraction_fn(retraction_identities)
-        commit_id, system_time = reserve_temporal_sequence(
-            store, self.reader.sequence_key, self.reader.store_path,
-            self.reader.sequence_filename, self.clock,
-        )
-        previous_commit_id = commit_id - 1
-        prepared = []
-        for ordinal, (
-            entity_kind,
-            version_id,
-            logical_id,
-            valid,
-            operation,
-            supersedes_version_id,
-            reason,
-            horizons,
-            payload,
-        ) in enumerate(prepared_inputs):
-            header: dict[str, object] = {
-                "entity_kind": entity_kind,
-                "version_id": version_id,
-                "logical_id": logical_id,
-                "valid_from_us": valid.start.epoch_microseconds,
-                "valid_to_us": None if valid.end is None else valid.end.epoch_microseconds,
-                "commit_id": commit_id,
-                "commit_ordinal": ordinal,
-                "system_time_us": system_time.epoch_microseconds,
-                "operation": operation.value,
-                "supersedes_version_id": supersedes_version_id,
-                "reason": reason,
-            }
-            if horizons:
-                header["horizons"] = serialize_horizons_header(horizons)
-            prepared.append((version_id, encode_version_envelope(header, payload)))
-
-        sequence = canonical_json_bytes({
-            "commit_id": commit_id,
-            "system_time_us": system_time.epoch_microseconds,
-        })
-        record_digests = [hashlib.sha256(envelope).hexdigest() for _, envelope in prepared]
-        descriptor = commit_descriptor_bytes(
-            commit_id,
-            system_time,
-            metadata,
-            [version_id for version_id, _ in prepared],
-            record_digests,
-        )
-
-        if store.get_metadata(temporal_commit_key(commit_id)) is not None:
-            raise TemporalCorruptionError("temporal sequence would overwrite an existing commit")
-        if store.get_metadata(temporal_visible_key(commit_id)) is not None:
-            raise TemporalCorruptionError("temporal sequence would overwrite an existing marker")
-        for ordinal in range(len(prepared)):
-            if store.get_metadata(temporal_record_key(commit_id, ordinal)) is not None:
-                raise TemporalCorruptionError("temporal sequence would overwrite an existing record")
-
-        # The sequence reserves the ID. The visibility marker is always written last.
-        if self.reader.store_path is not None:
-            store.put_metadata(self.reader.sequence_key, sequence)
-        store.put_metadata(temporal_commit_key(commit_id), descriptor)
-        for ordinal, (_, envelope) in enumerate(prepared):
-            store.put_metadata(temporal_record_key(commit_id, ordinal), envelope)
-        indexes_publishable = False
-        if index_mode == IndexMaintenanceMode.DEFER.value:
-            _index_maintenance.mark_indexes_stale(store, self.reader.stale_key, "temporal")
-        else:
-            prior_visible = False
-            if previous_commit_id > 0 and _temporal_indexes.index_state_horizon(
-                    store, self.reader.state_key) is None:
-                prior_visible = any(
-                    self.reader.get_commit(candidate, _validate_supersession=False) is not None
-                    for candidate in range(1, commit_id)
-                )
-            if prior_visible:
-                _index_maintenance.mark_indexes_stale(store, self.reader.stale_key, "temporal")
-            indexes_publishable = not prior_visible
-            indexed_versions = [self.reader.decode_version(envelope) for _, envelope in prepared]
-            _temporal_indexes.write_temporal_indexes(store, indexed_versions, commit_id, generation=(
-                _temporal_indexes.index_state_generation(store, self.reader.state_key)))
-        marker = hashlib.sha256(descriptor).digest()
-        if indexes_publishable:
-            _temporal_indexes.persist_index_state(
-                store,
-                self.reader.state_key,
-                commit_id,
-                _temporal_indexes.index_state_generation(store, self.reader.state_key),
-                pending_marker=(commit_id, marker),
+        with authorize_temporal_write(store):
+            commit_id, system_time = reserve_temporal_sequence(
+                store, self.reader.sequence_key, self.reader.store_path,
+                self.reader.sequence_filename, self.clock,
             )
-        store.put_metadata(temporal_visible_key(commit_id), marker)
+            previous_commit_id = commit_id - 1
+            prepared = []
+            for ordinal, (
+                entity_kind,
+                version_id,
+                logical_id,
+                valid,
+                operation,
+                supersedes_version_id,
+                reason,
+                horizons,
+                payload,
+            ) in enumerate(prepared_inputs):
+                header: dict[str, object] = {
+                    "entity_kind": entity_kind,
+                    "version_id": version_id,
+                    "logical_id": logical_id,
+                    "valid_from_us": valid.start.epoch_microseconds,
+                    "valid_to_us": None if valid.end is None else valid.end.epoch_microseconds,
+                    "commit_id": commit_id,
+                    "commit_ordinal": ordinal,
+                    "system_time_us": system_time.epoch_microseconds,
+                    "operation": operation.value,
+                    "supersedes_version_id": supersedes_version_id,
+                    "reason": reason,
+                }
+                if horizons:
+                    header["horizons"] = serialize_horizons_header(horizons)
+                prepared.append((version_id, encode_version_envelope(header, payload)))
+
+            sequence = canonical_json_bytes({
+                "commit_id": commit_id,
+                "system_time_us": system_time.epoch_microseconds,
+            })
+            record_digests = [hashlib.sha256(envelope).hexdigest() for _, envelope in prepared]
+            descriptor = commit_descriptor_bytes(
+                commit_id,
+                system_time,
+                metadata,
+                [version_id for version_id, _ in prepared],
+                record_digests,
+            )
+
+            if store.get_metadata(temporal_commit_key(commit_id)) is not None:
+                raise TemporalCorruptionError("temporal sequence would overwrite an existing commit")
+            if store.get_metadata(temporal_visible_key(commit_id)) is not None:
+                raise TemporalCorruptionError("temporal sequence would overwrite an existing marker")
+            for ordinal in range(len(prepared)):
+                if store.get_metadata(temporal_record_key(commit_id, ordinal)) is not None:
+                    raise TemporalCorruptionError("temporal sequence would overwrite an existing record")
+
+            # The sequence reserves the ID. The visibility marker is always written last.
+            if self.reader.store_path is not None:
+                store.put_metadata(self.reader.sequence_key, sequence)
+            store.put_metadata(temporal_commit_key(commit_id), descriptor)
+            for ordinal, (_, envelope) in enumerate(prepared):
+                store.put_metadata(temporal_record_key(commit_id, ordinal), envelope)
+            indexes_publishable = False
+            published_generation = _temporal_indexes.index_state_generation(store, self.reader.state_key)
+            if index_mode == IndexMaintenanceMode.DEFER.value:
+                _index_maintenance.mark_indexes_stale(store, self.reader.stale_key, "temporal")
+            else:
+                prior_visible = False
+                if previous_commit_id > 0 and _temporal_indexes.index_state_horizon(
+                        store, self.reader.state_key) is None:
+                    prior_visible = any(
+                        self.reader.get_commit(candidate, _validate_supersession=False) is not None
+                        for candidate in range(1, commit_id)
+                    )
+                if prior_visible:
+                    _index_maintenance.mark_indexes_stale(store, self.reader.stale_key, "temporal")
+                indexes_publishable = not prior_visible
+                indexed_versions = [self.reader.decode_version(envelope) for _, envelope in prepared]
+                _temporal_indexes.write_temporal_indexes(
+                    store, indexed_versions, commit_id, generation=published_generation
+                )
+            marker = hashlib.sha256(descriptor).digest()
+            if indexes_publishable:
+                _temporal_indexes.persist_index_state(
+                    store,
+                    self.reader.state_key,
+                    commit_id,
+                    published_generation,
+                    pending_marker=(commit_id, marker),
+                )
+            marker_key = temporal_visible_key(commit_id)
+            if type(store) is LMDBTransactionStore:
+                if not store._insert_metadata(marker_key, marker):
+                    raise TemporalCorruptionError("temporal sequence would overwrite an existing marker")
+            else:
+                store.put_metadata(marker_key, marker)
         commit = self.reader.get_commit(commit_id)
         if commit is None:
             raise TemporalCorruptionError("new temporal commit was not visible after publication")
+        coverage = self.reader.version_coverage
+        if coverage is not None:
+            if (
+                indexes_publishable
+                and uses_stock_json(entity_serializer)
+                and "temporal" not in _index_maintenance.load_stale_indexes(store, self.reader.stale_key)
+            ):
+                coverage.record_commit(previous_commit_id, commit_id, published_generation)
+                catalog = self.reader.admission_catalog
+                if coverage.is_clean() and catalog is not None and catalog.can_remember(commit_id):
+                    if coverage.staged_catalog is None:
+                        coverage.staged_catalog = AdmissionCatalogMemo()
+                    if coverage.staged_catalog.can_remember(commit_id):
+                        ids = tuple(version_id for version_id, _ in prepared)
+                        coverage.staged_catalog.remember(
+                            commit_id, marker, tuple(bytes.fromhex(digest) for digest in record_digests),
+                            frozenset(ids), has_supersession=any(item[5] is not None for item in prepared_inputs),
+                            ordered_ids=ids,
+                        )
+            else:
+                coverage.taint()
         return commit

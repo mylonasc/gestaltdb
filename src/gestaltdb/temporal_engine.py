@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, ContextManager, Iterable, Iterator, Literal, Mapping, Sequence, cast, overload
 
 if TYPE_CHECKING:
-    from .kvstores import KVStore
+    from .kvstores import KVStore, KVTransaction
     from .readview import GraphReadView
 
 from .horizons import HorizonInput, HorizonPolicy
@@ -41,7 +41,12 @@ from .kvstores import (
 from .versioning import ClaimVersion, EdgeVersion, NodeVersion, TemporalCommit, TemporalOrphanReclaimResult, TemporalOrphanReport, TemporalVersion, TemporalVersionError, canonical_json_bytes
 from .temporal import TemporalInput, TemporalInstant, TemporalIntervalInput
 from ._graph.entities import Edge, GraphEntityDictSerializer, Node
-from ._graph.temporal_admission import AdmissionCatalogMemo, EXPERIMENT_ENV
+from ._graph.temporal_admission import (
+    AdmissionCatalogMemo,
+    EXPERIMENT_ENV,
+    ScopeVersionCoverage,
+    VersionCoverageTracker,
+)
 from ._graph.temporal_cache import CommitCache
 from ._graph.temporal_snapshot_reads import SnapshotDescriptorCache
 from ._graph.temporal_view_verification import ViewPrefixVerification, uses_stock_json
@@ -104,6 +109,11 @@ class TemporalEngine:
             and uses_stock_json(entity_serializer)
         ) else None
         self._admission_catalog: AdmissionCatalogMemo | None = None
+        self._version_coverage_owner = VersionCoverageTracker(store) if (
+            (type(store) is LMDBStore or (type(store) is PyRexStore and store.supports_verifiable_read_snapshots))
+            and uses_stock_json(entity_serializer)
+        ) else None
+        self._version_coverage: ScopeVersionCoverage | None = None
         # Only concrete LMDB or verifiable transactional PyRex + built-in JSON
         # share semantic checks across snapshots. Custom/stateful decoders don't.
         self._view_prefix_owner = ViewPrefixVerification(store) if (
@@ -142,16 +152,37 @@ class TemporalEngine:
         """Bind a transaction child engine with a fresh commit cache."""
         child = self.rebound(store)
         child._transaction_bound = True
-        if (
-            (type(store) is LMDBTransactionStore and store.parent is self._store and store.write)
-            or (type(store) is PyRexTransactionStore and store.parent is self._store)
-        ):
+        if type(store) is LMDBTransactionStore and store.parent is self._store:
+            if store.write:
+                child._admission_catalog = self._admission_owner
+            if self._version_coverage_owner is not None and store._base_sequence is not None:
+                child._version_coverage = ScopeVersionCoverage(
+                    self._version_coverage_owner,
+                    store,
+                    start_sequence=store._base_sequence,
+                    readonly=not store.write,
+                )
+        elif type(store) is PyRexTransactionStore and store.parent is self._store:
+            # Writer reads aren't pinned; the runtime also lacks a sequence
+            # from the commit operation itself. Keep canonical miss verification.
             child._admission_catalog = self._admission_owner
         return child
+
+    def _commit_transaction(self, store: LMDBTransactionStore | PyRexTransactionStore | KVTransaction) -> None:
+        try:
+            store.commit()
+        except BaseException:
+            self._discard_failed_admission()
+            raise
+        if self._version_coverage is not None and type(store) is LMDBTransactionStore:
+            self._version_coverage.finalize_commit(store._committed_sequence, self._admission_catalog)
 
     def _discard_failed_admission(self) -> None:
         if self._admission_catalog is not None:
             self._admission_catalog.clear()
+        if self._version_coverage is not None:
+            self._version_coverage.taint()
+            self._version_coverage.owner.clear()
 
     def _spawn_snapshot_scope(self, store: KVStore, *, store_path: Path | None) -> TemporalEngine:
         child = self.rebound(store, store_path=store_path)
@@ -166,6 +197,13 @@ class TemporalEngine:
         ):
             child._view_prefix_verification = self._view_prefix_owner
             child._snapshot_descriptors = SnapshotDescriptorCache(store)
+            if self._version_coverage_owner is not None:
+                child._version_coverage = ScopeVersionCoverage(
+                    self._version_coverage_owner,
+                    store,
+                    start_sequence=store.snapshot_identity.sequence,
+                    readonly=True,
+                )
         return child
 
     @property
@@ -183,6 +221,8 @@ class TemporalEngine:
         self._commit_cache.clear()
         if self._admission_owner is not None:
             self._admission_owner.clear()
+        if self._version_coverage_owner is not None:
+            self._version_coverage_owner.clear()
         if self._view_prefix_owner is not None:
             self._view_prefix_owner.clear()
         if self._snapshot_descriptors is not None:
@@ -197,6 +237,8 @@ class TemporalEngine:
         self._commit_cache.discard_store(store)
         if self._admission_owner is not None and store is self._store:
             self._admission_owner.clear()
+        if self._version_coverage_owner is not None and store is self._store:
+            self._version_coverage_owner.clear()
         if self._view_prefix_owner is not None and store is self._store:
             self._view_prefix_owner.clear()
         if self._snapshot_descriptors is not None and self._snapshot_descriptors.store is store:
@@ -216,6 +258,10 @@ class TemporalEngine:
             stale_key=self._stale_key,
             snapshot_validation=self._index_validation,
             admission_catalog=self._admission_catalog,
+            version_coverage=(
+                self._version_coverage
+                if self._version_coverage is not None and stock_json else None
+            ),
             view_prefix_verification=(
                 self._view_prefix_verification
                 if self._view_prefix_verification is not None and stock_json else None
@@ -481,9 +527,21 @@ class TemporalEngine:
         normalized_metadata = json.loads(canonical_json_bytes(dict(metadata or {})).decode("utf-8"))
         with self.write_guard():
             if getattr(self._store, "supports_transactions", False) and not self._transaction_bound:
-                with self._transacted_store() as tx_store:
-                    result = self.spawn_transaction_scope(tx_store).commit_direct(
-                        writes, normalized_metadata, write_mode)
+                tx_store = self._store.transaction()
+                child = None
+                try:
+                    child = self.spawn_transaction_scope(tx_store)
+                    result = child.commit_direct(writes, normalized_metadata, write_mode)
+                except BaseException:
+                    if child is not None:
+                        child._discard_failed_admission()
+                    tx_store.rollback()
+                    raise
+                else:
+                    child._commit_transaction(tx_store)
+                finally:
+                    if child is not None:
+                        child.invalidate_commit_cache()
             else:
                 result = self.commit_direct(writes, normalized_metadata, write_mode)
         if rebuild_after:
@@ -654,6 +712,8 @@ class TemporalEngine:
         """Rebuild all derived temporal indexes from visible canonical history."""
         hook = write_indexes_fn or self._write_temporal_indexes
         with self.write_guard():
+            if self._version_coverage_owner is not None:
+                self._version_coverage_owner.clear()
             return _temporal_indexes.rebuild_temporal_indexes(
                 self._store, self.reader(), self._state_key, self._stale_key,
                 write_indexes_fn=hook, through_commit=through_commit)
