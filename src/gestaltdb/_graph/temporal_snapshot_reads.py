@@ -168,7 +168,7 @@ class SnapshotDescriptorCache:
     def __init__(self, store: KVStore) -> None:
         self.store = store
         self._descriptors: OrderedDict[int, tuple[ParsedCommitDescriptor, int]] = OrderedDict()
-        self._verified: dict[int, bool | None] = {}
+        self._verified: dict[int, tuple[bool | None, int | None]] = {}
         self.retained_bytes = 0
         self._lock = Lock()
 
@@ -182,16 +182,25 @@ class SnapshotDescriptorCache:
         with self._lock:
             return len(self._descriptors)
 
-    def mark_verified(self, commit_id: int, *, has_supersession: bool | None) -> None:
+    def mark_verified(
+        self,
+        commit_id: int,
+        *,
+        has_supersession: bool | None,
+        system_time_us: int | None = None,
+    ) -> None:
         """Record that ``commit_id`` passed byte authentication on ``self.store``."""
         with self._lock:
-            existing = self._verified.get(commit_id, _MISSING_FLAG)
-            if existing is not _MISSING_FLAG:
-                if existing is None and has_supersession is not None:
-                    self._verified[commit_id] = has_supersession
+            existing = self._verified.get(commit_id)
+            if existing is not None:
+                cur_sup, cur_time = existing
+                new_sup = has_supersession if cur_sup is None and has_supersession is not None else cur_sup
+                new_time = system_time_us if cur_time is None and system_time_us is not None else cur_time
+                if new_sup != cur_sup or new_time != cur_time:
+                    self._verified[commit_id] = (new_sup, new_time)
                 return
             if len(self._verified) < _MAX_VERIFIED_COMMITS:
-                self._verified[commit_id] = has_supersession
+                self._verified[commit_id] = (has_supersession, system_time_us)
 
     def is_verified(self, commit_id: int) -> bool:
         with self._lock:
@@ -199,7 +208,19 @@ class SnapshotDescriptorCache:
 
     def has_supersession(self, commit_id: int) -> bool | None:
         with self._lock:
-            return self._verified.get(commit_id)
+            entry = self._verified.get(commit_id)
+            return None if entry is None else entry[0]
+
+    def verified_system_time_us(self, commit_id: int) -> int | None:
+        """Return ``system_time_us`` only if verified on ``self.store`` with no supersession."""
+        with self._lock:
+            entry = self._verified.get(commit_id)
+        if entry is None:
+            return None
+        has_sup, system_time_us = entry
+        if has_sup is False and system_time_us is not None:
+            return system_time_us
+        return None
 
     def _lookup_descriptor(self, commit_id: int) -> ParsedCommitDescriptor | None:
         with self._lock:
@@ -257,12 +278,20 @@ class SnapshotDescriptorCache:
                     if view_prefix_verification is None
                     else view_prefix_verification.known_supersession(commit_id, marker)
                 )
-                self.mark_verified(commit_id, has_supersession=known_sup)
+                self.mark_verified(
+                    commit_id,
+                    has_supersession=known_sup,
+                    system_time_us=desc.system_time.epoch_microseconds,
+                )
                 already_verified = True
             self._admit_descriptor(desc)
         elif not already_verified:
             _verify_all_siblings(store, commit_id, desc, wanted, selected)
-            self.mark_verified(commit_id, has_supersession=None)
+            self.mark_verified(
+                commit_id,
+                has_supersession=None,
+                system_time_us=desc.system_time.epoch_microseconds,
+            )
 
         count = len(desc.version_ids)
         for ordinal in wanted:
@@ -396,10 +425,29 @@ def resolve_snapshot_metadata(
         marker = hashlib.sha256(entry.descriptor).digest()
         reader.view_prefix_verification.remember(
             commit_id, marker, entry.envelope_digests, has_supersession=has_sup_full,
+            system_time_us=commit.system_time.epoch_microseconds,
             store=reader.store,
         )
-    cache.mark_verified(commit_id, has_supersession=has_sup_full)
+    cache.mark_verified(
+        commit_id,
+        has_supersession=has_sup_full,
+        system_time_us=commit.system_time.epoch_microseconds,
+    )
     return commit.metadata
+
+
+def resolve_horizon_system_time_us(reader: TemporalReader, horizon: int) -> int | None:
+    """Return validated ``system_time_us`` for ``horizon`` without decoding assertion-only commits."""
+    if not horizon:
+        return None
+    if reader._snapshot_descriptors_eligible() and reader.snapshot_descriptors is not None:
+        fast = reader.snapshot_descriptors.verified_system_time_us(horizon)
+        if fast is not None:
+            return fast
+    commit = reader.get_commit_cached(horizon)
+    if commit is None:
+        raise ValueError("through_commit does not identify a visible commit")
+    return commit.system_time.epoch_microseconds
 
 
 def resolve_commit_ordinals_for_reader(

@@ -67,10 +67,11 @@ full commits. Marker, descriptor schema, and SHA-256 existence/integrity of all
 sibling envelopes are authenticated once per commit on that snapshot (either during
 ``open_read_view`` prefix verification or on first targeted access), while only
 requested ordinals undergo full semantic version decoding. Metadata-only snapshot
-reads skip full-commit decoding only when prior full validation of the exact
-commit marker proved the commit has no supersession links; commits with
-supersession links still validate their targets. Plain non-transactional PyRex
-and custom or replaced serializers fall back to full commit validation.
+reads and warm ``open_read_view()`` horizon-provenance reads skip full-commit
+decoding only when prior full validation of the exact commit marker proved the
+commit has no supersession links; commits with supersession links still validate
+their targets. Plain non-transactional PyRex and custom or replaced serializers
+fall back to full commit validation.
 
 Claim enumeration groups temporal locators by commit, amortizing these full
 checks over each group rather than each selected row. It resolves corrections

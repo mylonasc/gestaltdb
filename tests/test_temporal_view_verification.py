@@ -8,7 +8,7 @@ import pytest
 from gestaltdb._graph import temporal_view_verification as verification
 from gestaltdb._graph.temporal_reads import TemporalReader
 from gestaltdb.graphdb import GraphDB, Node
-from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError
+from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError, VersionOperation
 
 
 SNAPSHOT_BACKENDS = [
@@ -73,9 +73,10 @@ def test_warm_fresh_view_decodes_no_unrelated_commits(graph, monkeypatch, mode):
     assert decoded.count(middle.commit_id) == 64
     decoded.clear()
     assert _fresh(graph, **selection) == expected
-    # System-time lookup may also resolve the latest commit while selecting.
-    assert selected.commit_id in decoded
+    # Warm assertion-only commits (both prefix and selected horizon) need zero decodes.
+    assert decoded == []
     assert middle.commit_id not in decoded
+    assert selected.commit_id not in decoded
 
 
 @pytest.mark.parametrize("which", ["marker", "descriptor", "envelope"])
@@ -192,10 +193,10 @@ def test_unchanged_mvcc_sequence_skips_prefix_envelope_reads_until_write(graph, 
 
     monkeypatch.setattr(snapshot_cls, "get_metadata", count_records)
 
-    # Second fresh view at the exact same LMDB txn.id() skips all 32 unrelated prefix envelopes;
-    # only the selected horizon commit (width=1) reads its envelope.
+    # Second fresh view at the exact same MVCC sequence skips all prefix and
+    # assertion-only horizon envelope reads.
     assert _fresh(graph) == expected
-    assert record_reads == 1
+    assert record_reads == 0
 
     # Invalidating the cache clears the MVCC sequence shortcut and forces byte re-verification.
     graph.temporal.invalidate_commit_cache()
@@ -203,13 +204,94 @@ def test_unchanged_mvcc_sequence_skips_prefix_envelope_reads_until_write(graph, 
     assert _fresh(graph) == expected
     assert record_reads == 34
 
-    # Any write advances LMDB txn.id(), forcing full byte recheck of the prefix on the next open.
+    # Any write advances MVCC sequence, forcing full byte recheck of the prefix on the next open.
     _commit(graph, "appended", width=1)
     record_reads = 0
     assert _fresh(graph).commit_horizon == 4
     assert record_reads == 35
 
-    # Subsequent open at the new unchanged txn.id() drops back to O(1) envelope reads.
+    # Subsequent open at the new unchanged MVCC sequence drops back to zero envelope reads.
     record_reads = 0
     assert _fresh(graph).commit_horizon == 4
-    assert record_reads == 1
+    assert record_reads == 0
+
+
+def test_warm_wide_assertion_horizon_skips_full_decode_across_modes(graph, monkeypatch):
+    c1 = _commit(graph, "c1", width=64)
+    c2 = _commit(graph, "c2", width=64)
+    c3 = _commit(graph, "c3", width=64)
+    assert c1.commit_id == 1 and c3.commit_id == 3
+
+    selections = ({}, {"through_commit": c2.commit_id}, {"system_time": c2.system_time})
+    expected = []
+    for selection in selections:
+        with _view(graph, **selection) as live:
+            expected.append(live.provenance)
+
+    # Cold open warms prefix + MVCC sequence evidence.
+    assert _fresh(graph) == expected[0]
+
+    decoded = []
+    original = TemporalReader.decode_version
+
+    def count(reader, payload):
+        version = original(reader, payload)
+        decoded.append(version.commit_id)
+        return version
+
+    monkeypatch.setattr(TemporalReader, "decode_version", count)
+    for selection, want in zip(selections, expected):
+        decoded.clear()
+        assert _fresh(graph, **selection) == want
+        assert decoded == []
+
+
+def test_warm_horizon_with_supersession_still_validates_targets(graph, monkeypatch):
+    first = _commit(graph, "first", width=16)
+    target = first.versions[5]
+    second = graph.temporal.commit_versions([
+        NodeVersionWrite(
+            VersionOperation.CORRECT,
+            target.logical_id,
+            (0, None),
+            node=Node(target.logical_id, {"fixed": True}),
+            supersedes_version_id=target.version_id,
+        )
+    ])
+    with _view(graph) as live:
+        expected = live.provenance
+
+    # Warm the handle.
+    assert _fresh(graph) == expected
+
+    decoded = []
+    original = TemporalReader.decode_version
+
+    def count(reader, payload):
+        version = original(reader, payload)
+        decoded.append(version.commit_id)
+        return version
+
+    monkeypatch.setattr(TemporalReader, "decode_version", count)
+    assert _fresh(graph) == expected
+    # Horizon commit has a supersession link, so it must still validate supersession;
+    # targeted snapshot decoding validates only the single superseded target in commit 1.
+    assert second.commit_id in decoded
+    assert decoded.count(first.commit_id) == 1
+
+    # Corrupting the superseded target in commit 1 must still fail closed.
+    graph.store.put_metadata(graph.temporal.record_key(first.commit_id, 5), b"corrupt")
+    with pytest.raises(TemporalCorruptionError, match="record is missing or corrupt"):
+        _fresh(graph)
+
+
+def test_warm_through_commit_pointing_to_gap_still_raises(graph):
+    _commit(graph, "first", width=2)
+    gap = _commit(graph, "gap", width=2)
+    _commit(graph, "last", width=2)
+    _fresh(graph)
+    graph.store.delete_metadata(graph.temporal.visible_key(gap.commit_id))
+    graph.store.delete_metadata(graph.temporal.commit_key(gap.commit_id))
+    assert _fresh(graph).commit_horizon == 3
+    with pytest.raises(ValueError, match="does not identify a visible commit"):
+        _fresh(graph, through_commit=gap.commit_id)
