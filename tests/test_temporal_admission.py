@@ -62,6 +62,9 @@ def _lookup(graph, horizon, ids=(MISSING,)):
 def test_repeated_miss_checks_only_new_members_after_append(graph, decodes):
     _write(graph, 1, 8)
     _write(graph, 2, 8)
+    # Exercise AdmissionCatalogMemo fallback directly when sequence coverage is absent.
+    graph.temporal._version_coverage_owner = None
+    graph.temporal._admission_owner.clear()
     decodes.clear()
     assert _lookup(graph, 2) == {MISSING: None}
     assert len(decodes) == 16
@@ -108,6 +111,8 @@ def test_warm_miss_does_not_mask_corruption(graph, fault):
 def test_scan_beyond_capacity_keeps_a_prefix_warm(graph, decodes, monkeypatch):
     monkeypatch.setattr(admission, "_MAX_COMMITS", 2)
     monkeypatch.setattr(admission, "_MAX_BYTES", 2048)
+    # Exercise AdmissionCatalogMemo capacity behavior when sequence coverage is absent.
+    graph.temporal._version_coverage_owner = None
     for i in range(4):
         _write(graph, i)
     assert _lookup(graph, 4) == {MISSING: None}

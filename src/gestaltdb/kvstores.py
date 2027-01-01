@@ -1,133 +1,22 @@
 from typing import Any, ContextManager, Dict, Iterable, Iterator, List, NoReturn, Optional, Union
-import base64
 from contextlib import contextmanager
-from dataclasses import dataclass
 import hashlib
 import os
 import struct
 from .ingestion import EdgeList, NodeList
-
-_TYPED_ADJ_SEP = b"\x1f"
-MAX_PORTABLE_INDEX_KEY_BYTES = 511
-
-
-@dataclass(frozen=True)
-class ReadSnapshotIdentity:
-    """Backend identity for one pinned mutable-state read horizon."""
-
-    backend: str
-    kind: str
-    sequence: int | None
-    verifiable: bool
-
-
-def _checked_index_key(key: bytes) -> bytes:
-    if len(key) > MAX_PORTABLE_INDEX_KEY_BYTES:
-        raise ValueError(
-            f"encoded index key exceeds the portable {MAX_PORTABLE_INDEX_KEY_BYTES}-byte limit"
-        )
-    return key
-
-
-def _to_bytes(value: object) -> bytes:
-    """Normalize an index component to bytes.
-
-    Args:
-        value: Bytes or string-like value.
-
-    Returns:
-        Bytes suitable for key encoding.
-
-    Examples:
-        >>> _to_bytes("Drug")
-        b'Drug'
-    """
-    if isinstance(value, bytes):
-        return value
-    return str(value).encode("utf-8")
-
-
-def _index_part(value: object) -> bytes:
-    """Encode one index key component safely.
-
-    Args:
-        value: Raw component value.
-
-    Returns:
-        URL-safe base64 bytes without padding.
-
-    Examples:
-        >>> _index_part("Drug")
-        b'RHJ1Zw'
-    """
-    return base64.urlsafe_b64encode(_to_bytes(value)).rstrip(b"=")
-
-
-def _index_key(index_name: str, key_parts: Iterable[bytes], value: bytes = b"") -> bytes:
-    """Build a sorted index key.
-
-    Args:
-        index_name: Logical index name.
-        key_parts: Ordered prefix components.
-        value: Stored entity ID or payload.
-
-    Returns:
-        Encoded key in the shared index namespace.
-
-    Examples:
-        >>> _index_key("node_label", [b"Drug"], b"drug-1").startswith(b"I")
-        True
-    """
-    parts = [_index_part(index_name)]
-    parts.extend(_index_part(part) for part in key_parts)
-    parts.append(_index_part(value))
-    return _checked_index_key(b"I" + _TYPED_ADJ_SEP + _TYPED_ADJ_SEP.join(parts))
-
-
-def _index_prefix(index_name: str, key_parts: Iterable[bytes]) -> bytes:
-    """Build the prefix used for sorted index scans.
-
-    Args:
-        index_name: Logical index name.
-        key_parts: Ordered prefix components.
-
-    Returns:
-        Encoded prefix ending with the index separator.
-
-    Examples:
-        >>> _index_prefix("node_label", [b"Drug"]).startswith(b"I")
-        True
-    """
-    parts = [_index_part(index_name)]
-    parts.extend(_index_part(part) for part in key_parts)
-    return _checked_index_key(
-        b"I" + _TYPED_ADJ_SEP + _TYPED_ADJ_SEP.join(parts) + _TYPED_ADJ_SEP
-    )
-
-
-def _range_index_key(index_name: str, key_parts: Iterable[bytes], range_value: bytes, value: bytes = b"") -> bytes:
-    """Build a sorted range index key."""
-    parts = [_index_part(index_name)]
-    parts.extend(_index_part(part) for part in key_parts)
-    parts.append(range_value)
-    parts.append(_index_part(value))
-    return _checked_index_key(b"R" + _TYPED_ADJ_SEP + _TYPED_ADJ_SEP.join(parts))
-
-
-def _range_index_prefix(index_name: str, key_parts: Iterable[bytes]) -> bytes:
-    """Build the prefix used for sorted range index scans."""
-    parts = [_index_part(index_name)]
-    parts.extend(_index_part(part) for part in key_parts)
-    return _checked_index_key(
-        b"R" + _TYPED_ADJ_SEP + _TYPED_ADJ_SEP.join(parts) + _TYPED_ADJ_SEP
-    )
-
-
-def _validate_range_scan_options(reverse: bool, limit: int | None) -> None:
-    if not isinstance(reverse, bool):
-        raise TypeError("reverse must be a boolean")
-    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
-        raise ValueError("limit must be a positive integer")
+from ._kv_keys import (
+    MAX_PORTABLE_INDEX_KEY_BYTES,
+    ReadSnapshotIdentity,
+    _TYPED_ADJ_SEP,
+    _checked_index_key,
+    _index_key,
+    _index_part,
+    _index_prefix,
+    _range_index_key,
+    _range_index_prefix,
+    _to_bytes,
+    _validate_range_scan_options,
+)
 
 
 def _missing_dependency_error(package_name: str, *, extra_name: str, feature_name: str | None = None) -> ImportError:
@@ -836,10 +725,20 @@ class LMDBTransactionStore(KVStore):
         self.write = write
         self.txn = parent.env.begin(write=write, **options)
         self._active = True
+        self._wrote_any = False
+        self._authorized_temporal_depth = 0
+        self._untrusted_temporal_write = False
 
     def _check_active(self) -> None:
         if not self._active:
             raise RuntimeError("transaction is no longer active")
+
+    def _check_write(self, *, temporal: bool = False, wrote: bool = True) -> None:
+        self._check_active()
+        if wrote:
+            self._wrote_any = True
+        if temporal and not self._authorized_temporal_depth:
+            self._untrusted_temporal_write = True
 
     def commit(self) -> None:
         self._check_active()
@@ -878,7 +777,7 @@ class LMDBTransactionStore(KVStore):
             yield key, value
 
     def put_metadata(self, key: bytes, value: bytes) -> None:
-        self._check_active()
+        self._check_write(temporal=True)
         self.txn.put(key, value, db=self.parent.metadata_db)
 
     def get_metadata(self, key: bytes) -> bytes | None:
@@ -886,11 +785,11 @@ class LMDBTransactionStore(KVStore):
         return self.txn.get(key, db=self.parent.metadata_db)
 
     def delete_metadata(self, key: bytes) -> None:
-        self._check_active()
+        self._check_write(temporal=True)
         self.txn.delete(key, db=self.parent.metadata_db)
 
     def put_node(self, node_id: bytes, value: bytes) -> None:
-        self._check_active()
+        self._check_write()
         self.txn.put(node_id, value, db=self.parent.nodes_db)
 
     def get_node(self, node_id: bytes) -> bytes | None:
@@ -898,11 +797,11 @@ class LMDBTransactionStore(KVStore):
         return self.txn.get(node_id, db=self.parent.nodes_db)
 
     def delete_node(self, node_id: bytes) -> None:
-        self._check_active()
+        self._check_write()
         self.txn.delete(node_id, db=self.parent.nodes_db)
 
     def put_edge(self, edge_id: bytes, value: bytes) -> None:
-        self._check_active()
+        self._check_write()
         self.txn.put(edge_id, value, db=self.parent.edges_db)
 
     def get_edge(self, edge_id: bytes) -> bytes | None:
@@ -910,11 +809,11 @@ class LMDBTransactionStore(KVStore):
         return self.txn.get(edge_id, db=self.parent.edges_db)
 
     def delete_edge(self, edge_id: bytes) -> None:
-        self._check_active()
+        self._check_write()
         self.txn.delete(edge_id, db=self.parent.edges_db)
 
     def put_nodes_bulk(self, keys_and_values: dict[bytes, bytes]) -> None:
-        self._check_active()
+        self._check_write(wrote=bool(keys_and_values))
         for node_id, value in keys_and_values.items():
             self.txn.put(node_id, value, db=self.parent.nodes_db)
 
@@ -928,7 +827,7 @@ class LMDBTransactionStore(KVStore):
         return results
 
     def put_edges_bulk(self, keys_and_values: dict[bytes, bytes]) -> None:
-        self._check_active()
+        self._check_write(wrote=bool(keys_and_values))
         for edge_id, value in keys_and_values.items():
             self.txn.put(edge_id, value, db=self.parent.edges_db)
 
@@ -964,7 +863,7 @@ class LMDBTransactionStore(KVStore):
                 break
 
     def put_adjacency(self, node_id: bytes, value: bytes) -> None:
-        self._check_active()
+        self._check_write()
         self.txn.put(node_id, value, db=self.parent.adj_db)
 
     def get_adjacency(self, node_id: bytes) -> Optional[bytes]:
@@ -974,7 +873,7 @@ class LMDBTransactionStore(KVStore):
         return self.txn.get(node_id, db=self.parent.adj_db)
 
     def put_adjacency_bulk(self, adj_dict: Dict[bytes, bytes]) -> None:
-        self._check_active()
+        self._check_write(wrote=bool(adj_dict))
         for node_id, value in adj_dict.items():
             self.txn.put(node_id, value, db=self.parent.adj_db)
 
@@ -988,20 +887,20 @@ class LMDBTransactionStore(KVStore):
         return results
 
     def delete_adjacency(self, node_id: bytes) -> None:
-        self._check_active()
+        self._check_write()
         self.txn.delete(node_id, db=self.parent.adj_db)
 
     def put_typed_adjacency(self, source_id: bytes, target_id: bytes, edge_type: str, edge_id: bytes) -> None:
         self.put_typed_adjacency_bulk([(source_id, target_id, edge_type, edge_id)])
 
     def put_typed_adjacency_bulk(self, records: list[tuple[bytes, bytes, str, bytes]]) -> None:
-        self._check_active()
+        self._check_write(wrote=bool(records))
         for source_id, target_id, edge_type, edge_id in records:
             self.txn.put(_typed_adjacency_key("out", source_id, edge_type, edge_id), target_id, db=self.parent.typed_adj_db)
             self.txn.put(_typed_adjacency_key("in", target_id, edge_type, edge_id), source_id, db=self.parent.typed_adj_db)
 
     def delete_typed_adjacency(self, source_id: bytes, target_id: bytes, edge_type: str, edge_id: bytes) -> None:
-        self._check_active()
+        self._check_write()
         self.txn.delete(_typed_adjacency_key("out", source_id, edge_type, edge_id), db=self.parent.typed_adj_db)
         self.txn.delete(_typed_adjacency_key("in", target_id, edge_type, edge_id), db=self.parent.typed_adj_db)
 
@@ -1017,16 +916,16 @@ class LMDBTransactionStore(KVStore):
             yield key[len(prefix):], neighbor_id
 
     def put_index_entry(self, index_name: str, key_parts: list[bytes], value: bytes) -> None:
-        self._check_active()
+        self._check_write(temporal=index_name.startswith("temporal_"))
         self.txn.put(_index_key(index_name, key_parts, value), value, db=self.parent.index_db)
 
     def put_index_entries_bulk(self, entries: list[tuple[str, list[bytes], bytes]]) -> None:
-        self._check_active()
+        self._check_write(temporal=any(e[0].startswith("temporal_") for e in entries), wrote=bool(entries))
         for index_name, key_parts, value in entries:
             self.txn.put(_index_key(index_name, key_parts, value), value, db=self.parent.index_db)
 
     def delete_index_entry(self, index_name: str, key_parts: list[bytes], value: bytes) -> None:
-        self._check_active()
+        self._check_write(temporal=index_name.startswith("temporal_"))
         self.txn.delete(_index_key(index_name, key_parts, value), db=self.parent.index_db)
 
     def iter_index_prefix(self, index_name: str, key_parts: list[bytes]) -> Iterator[bytes]:
@@ -1041,16 +940,16 @@ class LMDBTransactionStore(KVStore):
             yield value
 
     def put_range_index_entry(self, index_name: str, key_parts: list[bytes], range_value: bytes, value: bytes) -> None:
-        self._check_active()
+        self._check_write(temporal=index_name.startswith("temporal_"))
         self.txn.put(_range_index_key(index_name, key_parts, range_value, value), value, db=self.parent.index_db)
 
     def put_range_index_entries_bulk(self, entries: list[tuple[str, list[bytes], bytes, bytes]]) -> None:
-        self._check_active()
+        self._check_write(temporal=any(e[0].startswith("temporal_") for e in entries), wrote=bool(entries))
         for index_name, key_parts, range_value, value in entries:
             self.txn.put(_range_index_key(index_name, key_parts, range_value, value), value, db=self.parent.index_db)
 
     def delete_range_index_entry(self, index_name: str, key_parts: list[bytes], range_value: bytes, value: bytes) -> None:
-        self._check_active()
+        self._check_write(temporal=index_name.startswith("temporal_"))
         self.txn.delete(_range_index_key(index_name, key_parts, range_value, value), db=self.parent.index_db)
 
     def iter_range_index(self, index_name: str, key_parts: list[bytes], start_value: bytes | None = None, end_value: bytes | None = None, include_start: bool = True, include_end: bool = True, *, reverse: bool = False, limit: int | None = None) -> Iterator[bytes]:
@@ -1741,8 +1640,12 @@ class PyRexStore(KVStore):
         """Close the RocksDB database."""
         self.db.close()
 
+    def _note_temporal_write(self, temporal: bool) -> None:
+        return None
+
     def put_metadata(self, key: bytes, value: bytes) -> None:
         """Store a metadata key/value pair."""
+        self._note_temporal_write(True)
         self._put_raw(self._key(b"M", key), value)
 
     def get_metadata(self, key: bytes) -> bytes | None:
@@ -1751,6 +1654,7 @@ class PyRexStore(KVStore):
 
     def delete_metadata(self, key: bytes) -> None:
         """Delete a metadata key/value pair."""
+        self._note_temporal_write(True)
         self._delete_raw(self._key(b"M", key))
 
     def put_node(self, node_id: bytes, value: bytes) -> None:
@@ -1934,10 +1838,12 @@ class PyRexStore(KVStore):
 
     def put_index_entry(self, index_name: str, key_parts: list[bytes], value: bytes) -> None:
         """Store one sorted index entry."""
+        self._note_temporal_write(index_name.startswith("temporal_"))
         self._put_raw(_index_key(index_name, key_parts, value), value)
 
     def put_index_entries_bulk(self, entries: list[tuple[str, list[bytes], bytes]]) -> None:
         """Store many sorted index entries in one write batch."""
+        self._note_temporal_write(any(e[0].startswith("temporal_") for e in entries))
         batch = self._pyrex.PyWriteBatch()
         for index_name, key_parts, value in entries:
             batch.put(_index_key(index_name, key_parts, value), value)
@@ -1945,6 +1851,7 @@ class PyRexStore(KVStore):
 
     def delete_index_entry(self, index_name: str, key_parts: list[bytes], value: bytes) -> None:
         """Delete one sorted index entry."""
+        self._note_temporal_write(index_name.startswith("temporal_"))
         self._delete_raw(_index_key(index_name, key_parts, value))
 
     def iter_index_prefix(self, index_name: str, key_parts: list[bytes]) -> Iterator[bytes]:
@@ -1957,10 +1864,12 @@ class PyRexStore(KVStore):
 
     def put_range_index_entry(self, index_name: str, key_parts: list[bytes], range_value: bytes, value: bytes) -> None:
         """Store one sorted range index entry."""
+        self._note_temporal_write(index_name.startswith("temporal_"))
         self._put_raw(_range_index_key(index_name, key_parts, range_value, value), value)
 
     def put_range_index_entries_bulk(self, entries: list[tuple[str, list[bytes], bytes, bytes]]) -> None:
         """Store many sorted range index entries in one write batch."""
+        self._note_temporal_write(any(e[0].startswith("temporal_") for e in entries))
         batch = self._pyrex.PyWriteBatch()
         for index_name, key_parts, range_value, value in entries:
             batch.put(_range_index_key(index_name, key_parts, range_value, value), value)
@@ -1968,6 +1877,7 @@ class PyRexStore(KVStore):
 
     def delete_range_index_entry(self, index_name: str, key_parts: list[bytes], range_value: bytes, value: bytes) -> None:
         """Delete one sorted range index entry."""
+        self._note_temporal_write(index_name.startswith("temporal_"))
         self._delete_raw(_range_index_key(index_name, key_parts, range_value, value))
 
     def iter_range_index(self, index_name: str, key_parts: list[bytes], start_value: bytes | None = None, end_value: bytes | None = None, include_start: bool = True, include_end: bool = True, *, reverse: bool = False, limit: int | None = None) -> Iterator[bytes]:
@@ -2014,6 +1924,12 @@ class PyRexTransactionStore(PyRexStore):
         self._pyrex = parent._pyrex
         self.write_options = parent.write_options
         self.transactional = True
+        self._authorized_temporal_depth = 0
+        self._untrusted_temporal_write = False
+
+    def _note_temporal_write(self, temporal: bool) -> None:
+        if temporal and not self._authorized_temporal_depth:
+            self._untrusted_temporal_write = True
 
     def _check_active(self) -> None:
         if not self.txn.is_active:

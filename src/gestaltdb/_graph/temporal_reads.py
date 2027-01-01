@@ -56,7 +56,12 @@ from .temporal_keys import (
     temporal_visible_key,
 )
 from .temporal_sequence import read_temporal_sequence
-from .temporal_admission import AdmissionCatalogMemo, resolve_indexed_hits
+from .temporal_admission import (
+    AdmissionCatalogMemo,
+    ScopeVersionCoverage,
+    resolve_indexed_hits,
+    strict_miss_scan_with_coverage,
+)
 from .temporal_snapshot_reads import (
     clone_edge_payload,
     clone_node_payload,
@@ -95,6 +100,7 @@ class TemporalReader:
     stale_key: bytes
     snapshot_validation: _temporal_indexes.SnapshotIndexValidation | None = None
     admission_catalog: AdmissionCatalogMemo | None = None
+    version_coverage: ScopeVersionCoverage | None = None
     view_prefix_verification: ViewPrefixVerification | None = None
     snapshot_descriptors: SnapshotDescriptorCache | None = None
 
@@ -491,6 +497,9 @@ class TemporalReader:
             self.commit_cache.clear()
             if self.admission_catalog is not None:
                 self.admission_catalog.clear()
+            if self.version_coverage is not None:
+                self.version_coverage.taint()
+                self.version_coverage.owner.clear()
             raise
 
     def _strict_miss_has_member(self, commit_id: int, missing: set[str],
@@ -512,9 +521,11 @@ class TemporalReader:
             entry = self.commit_cache.lookup(key)
             # Export only a just-validated decode, not an older local hit.
             if entry is not None and entry is not before and entry.commit is commit:
-                ids = frozenset(version.version_id for version in commit.versions)
+                ordered_ids = tuple(version.version_id for version in commit.versions)
+                ids = frozenset(ordered_ids)
                 memo.remember(commit_id, hashlib.sha256(entry.descriptor).digest(), entry.envelope_digests, ids,
-                              has_supersession=any(v.supersedes_version_id is not None for v in commit.versions))
+                              has_supersession=any(v.supersedes_version_id is not None for v in commit.versions),
+                              ordered_ids=ordered_ids)
                 return not missing.isdisjoint(ids)
         return any(version.version_id in missing for version in commit.versions)
 
@@ -569,19 +580,7 @@ class TemporalReader:
             for commit_id, hits in requested.items():
                 resolve_indexed_hits(self, commit_id, hits, resolved, missing)
             if missing:
-                # One bounded canonical pass proves absence or exposes an
-                # omission despite claimed index coverage. A full scan is
-                # required to prove nonexistence; hits are rare because a
-                # usable index should have located every visible target.
-                memo = self.admission_catalog
-                if memo is not None and not uses_stock_json(self.entity_serializer):
-                    memo = None
-                for commit_id in range(1, through_commit + 1):
-                    if self._strict_miss_has_member(commit_id, missing, memo):
-                        # Index claimed coverage but omitted this record.
-                        raise TemporalCorruptionError(
-                            "temporal version index omitted authenticated membership"
-                        )
+                strict_miss_scan_with_coverage(self, generation, through_commit, missing)
                 for value in missing:
                     resolved[value] = None
             return resolved
