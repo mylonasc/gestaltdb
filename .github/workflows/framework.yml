@@ -54,12 +54,14 @@ jobs:
       - name: Install real CPU framework dependencies
         # CPU-only Torch and TensorFlow keep install cost bounded; DGL stays
         # importorskip-covered (its prebuilt library lags current Torch, so it
-        # would need a separately pinned Torch to run here).
+        # would need a separately pinned Torch to run here). Pin numpy<2.6
+        # because tensorflow-cpu 2.22.x fails on import against numpy 2.6's
+        # C-builtin np.issubdtype.
         run: >-
           python -m pip install
           --index-url https://download.pytorch.org/whl/cpu
           --extra-index-url https://pypi.org/simple
-          torch pyarrow tensorflow-cpu
+          "numpy<2.6" torch pyarrow tensorflow-cpu
 
       - name: Run real framework conversion smokes
         run: python -m pytest tests/test_sampling_real_frameworks.py -q -ra
