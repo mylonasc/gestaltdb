@@ -10,7 +10,7 @@ never the full graph facade.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping
 
 if TYPE_CHECKING:
     from .temporal_engine import TemporalEngine
@@ -154,6 +154,15 @@ class EpistemicEngine:
         """Iterate claim versions, optionally restricted to one claim ID."""
         return self._temporal.history().iter_claim_versions(
             claim_id, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
+
+    def iter_claim_versions_batch(self, claim_ids: Iterable[str], *, system_time: PointInput | None = None,
+                                   through_commit: int | None = None,
+                                   horizon_policy: HorizonPolicy | None = None,
+                                   knowledge_horizon: HorizonInput | None = None) -> Iterator[tuple[str, ClaimVersion]]:
+        """Stream ``(claim_id, version)`` pairs for multiple claims with one horizon validation."""
+        return self._temporal.history().iter_claim_versions_batch(
+            claim_ids, system_time=system_time, through_commit=through_commit,
             horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
 
     def get_claim_as_of(self, claim_id: str, *, valid_time: PointInput, system_time: PointInput | None = None,

@@ -81,6 +81,7 @@ module = [
     "gestaltdb._graph.stored_rule_types",
     "gestaltdb.reasoning.adapters.native_batching",
     "gestaltdb._graph.temporal_reads",
+    "gestaltdb._graph.temporal_snapshot_reads",
     "gestaltdb._graph.temporal_cache",
     "gestaltdb._graph.temporal_selection",
     "gestaltdb._graph.temporal_writes",

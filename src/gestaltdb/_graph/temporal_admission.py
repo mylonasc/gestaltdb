@@ -126,6 +126,19 @@ class AdmissionCatalogMemo:
 def resolve_indexed_hits(reader: TemporalReader, commit_id: int, hits: list[tuple[str, int]],
                          resolved: dict[str, TemporalVersion | None], missing: set[str]) -> None:
     """Authenticate a group once, falling back to decoded commit admission."""
+    if reader._snapshot_descriptors_eligible() and reader.commit_cache.lookup((id(reader.store), commit_id)) is None:
+        from .temporal_snapshot_reads import resolve_snapshot_ordinals
+
+        ordinals = tuple(dict.fromkeys(ordinal for _, ordinal in hits))
+        versions = resolve_snapshot_ordinals(reader, commit_id, ordinals)
+        if versions is None:
+            missing.update(value for value, _ in hits)
+            return
+        for value, ordinal in hits:
+            version = versions[ordinal]
+            _check_indexed_version(version, value, commit_id, ordinal)
+            resolved[value] = version
+        return
     selected = None
     if len(hits) <= 64:
         memo = reader._catalog_for_targeted_read(commit_id)

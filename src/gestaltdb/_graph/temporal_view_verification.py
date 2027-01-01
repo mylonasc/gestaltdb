@@ -40,6 +40,7 @@ def uses_stock_json(decoder: GraphEntityDictSerializer) -> bool:
 class _VerifiedCommit:
     marker: bytes
     records: bytes
+    has_supersession: bool = True
 
 
 class ViewPrefixVerification:
@@ -62,11 +63,22 @@ class ViewPrefixVerification:
             self._commits.clear()
             self._digest_bytes = 0
 
-    def remember(self, commit_id: int, marker: bytes, digests: tuple[bytes, ...]) -> None:
+    def remember(
+        self,
+        commit_id: int,
+        marker: bytes,
+        digests: tuple[bytes, ...],
+        *,
+        has_supersession: bool = True,
+    ) -> None:
         cost = (1 + len(digests)) * _DIGEST_SIZE
         with self._lock:
             previous = self._commits.get(commit_id)
             if previous is not None and previous.marker == marker:
+                if previous.has_supersession and not has_supersession:
+                    self._commits[commit_id] = _VerifiedCommit(
+                        previous.marker, previous.records, False
+                    )
                 return
             retained = self._digest_bytes
             if previous is not None:
@@ -75,11 +87,23 @@ class ViewPrefixVerification:
             # would thrash on every successive ascending scan of a long prefix.
             if (previous is None and len(self._commits) >= _MAX_COMMITS) or retained + cost > _MAX_DIGEST_BYTES:
                 return
-            self._commits[commit_id] = _VerifiedCommit(marker, b"".join(digests))
+            self._commits[commit_id] = _VerifiedCommit(
+                marker, b"".join(digests), has_supersession
+            )
             self._digest_bytes = retained + cost
 
-    def recheck(self, store: KVStore, commit_id: int) -> bytes | None:
-        """Return a verified visible marker or request ordinary validation."""
+    def known_supersession(self, commit_id: int, marker: bytes) -> bool | None:
+        """Return whether a previously decoded commit marker had supersession links."""
+        with self._lock:
+            proof = self._commits.get(commit_id)
+        if proof is None or proof.marker != marker:
+            return None
+        return proof.has_supersession
+
+    def recheck_with_supersession(
+        self, store: KVStore, commit_id: int
+    ) -> tuple[bytes, bool] | None:
+        """Return ``(marker, has_supersession)`` or request ordinary validation."""
         with self._lock:
             proof = self._commits.get(commit_id)
         if proof is None or store.get_metadata(temporal_visible_key(commit_id)) != proof.marker:
@@ -92,4 +116,9 @@ class ViewPrefixVerification:
             expected = proof.records[offset:offset + _DIGEST_SIZE]
             if envelope is None or hashlib.sha256(envelope).digest() != expected:
                 raise TemporalCorruptionError("temporal commit record is missing or corrupt")
-        return proof.marker
+        return proof.marker, proof.has_supersession
+
+    def recheck(self, store: KVStore, commit_id: int) -> bytes | None:
+        """Return a verified visible marker or request ordinary validation."""
+        result = self.recheck_with_supersession(store, commit_id)
+        return None if result is None else result[0]

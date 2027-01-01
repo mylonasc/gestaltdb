@@ -14,7 +14,9 @@ packaged `temporal_reasoning` topic and `docs/reasoning-temporal.rst`.
 
 ## Rules
 
-- Use `graph.temporal.get_temporal_commit_metadata(commit_id)` for audit metadata without version payloads. It returns recursively immutable metadata, or `None` for an invisible commit, without relaxing integrity or supersession checks.
+- Use `graph.temporal.get_temporal_commit_metadata(commit_id)` (or `view.get_temporal_commit_metadata(commit_id)` on a pinned `GraphReadView`) for audit metadata without version payloads. It returns recursively immutable metadata, or `None` for an invisible commit, without relaxing integrity or supersession checks.
+- Use `iter_node_versions_batch`, `iter_edge_versions_batch`, or `iter_claim_versions_batch` (available on `graph.temporal`, `graph.epistemic`, `TemporalHistory`, and `GraphReadView`) when checking multiple logical IDs in one transaction or read view. They share one `system_horizon` and index-freshness check across the batch and stream `(logical_id, version)` pairs in `(commit_id, commit_ordinal)` order; empty inputs remain a cheap validated no-op and horizons are never cached across subsequent writes.
+- Use `get_versions_at(locators)` to resolve multiple opaque locators grouped by commit. On immutable stock-JSON LMDB read snapshots, targeted locator and metadata-only reads authenticate commit descriptors and sibling digests once per snapshot and decode only the requested ordinal(s), keeping full-commit `commit_cache` free from wide-commit thrashing.
 
 - Temporal node/edge versions are separate from mutable current-state records.
 - Claim/node/edge retractions require same-kind asserted temporal history or an earlier assertion in the same batch. Unknown IDs fail before allocating a commit; repeated retractions of known IDs remain valid, with no validity-overlap requirement.

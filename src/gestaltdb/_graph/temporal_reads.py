@@ -15,13 +15,15 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterator, Mapping, cast
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from ..kvstores import KVStore
     from ..readview import GraphReadView
+    from .temporal_snapshot_reads import SnapshotDescriptorCache
     from .temporal_view_verification import ViewPrefixVerification
 
 from ..epistemic import Claim
@@ -39,7 +41,6 @@ from ..versioning import (
     VersionOperation,
     canonical_json_bytes,
     decode_version_envelope,
-    immutable_metadata,
     normalize_logical_id,
     normalize_temporal_instant,
     normalize_temporal_interval,
@@ -57,6 +58,12 @@ from .temporal_keys import (
 )
 from .temporal_sequence import read_temporal_sequence
 from .temporal_admission import AdmissionCatalogMemo, resolve_indexed_hits
+from .temporal_snapshot_reads import (
+    parse_commit_descriptor,
+    resolve_commit_ordinals_for_reader,
+    resolve_locators_batch_for_reader,
+    resolve_snapshot_metadata,
+)
 from .temporal_view_verification import uses_stock_json
 from .temporal_cache import CommitCache, CommitCacheEntry
 from .entities import Edge, GraphEntityDictSerializer, Node
@@ -87,6 +94,15 @@ class TemporalReader:
     snapshot_validation: _temporal_indexes.SnapshotIndexValidation | None = None
     admission_catalog: AdmissionCatalogMemo | None = None
     view_prefix_verification: ViewPrefixVerification | None = None
+    snapshot_descriptors: SnapshotDescriptorCache | None = None
+
+    def _snapshot_descriptors_eligible(self) -> bool:
+        cache = self.snapshot_descriptors
+        return (
+            cache is not None
+            and cache.store is self.store
+            and uses_stock_json(self.entity_serializer)
+        )
 
     def ensure_indexes(self, horizon: int, *, require_horizons: bool = False) -> None:
         _temporal_indexes.ensure_temporal_indexes(
@@ -101,12 +117,17 @@ class TemporalReader:
         prior = None
         if verification is not None:
             try:
-                warm = verification.recheck(self.store, commit_id)
+                warm = verification.recheck_with_supersession(self.store, commit_id)
             except BaseException:
                 self.commit_cache.clear()
+                if self.snapshot_descriptors is not None:
+                    self.snapshot_descriptors.clear()
                 raise
             if warm is not None:
-                return warm
+                warm_marker, has_sup = warm
+                if self._snapshot_descriptors_eligible() and self.snapshot_descriptors is not None:
+                    self.snapshot_descriptors.mark_verified(commit_id, has_supersession=has_sup)
+                return warm_marker
             prior = self.commit_cache.lookup(key)
         commit = self.get_commit_cached(commit_id, _validate_supersession=False)
         if commit is None:
@@ -114,12 +135,15 @@ class TemporalReader:
         marker = self.store.get_metadata(temporal_visible_key(commit_id))
         if marker is None:
             raise TemporalCorruptionError("temporal commit marker disappeared during view verification")
+        has_sup = any(version.supersedes_version_id is not None for version in commit.versions)
         if verification is not None:
             entry = self.commit_cache.lookup(key)
             # Only publish evidence from a fresh decode, not cached values
             # that could have been decoded before the stock-codec check.
             if entry is not None and entry is not prior and entry.commit is commit:
-                verification.remember(commit_id, marker, entry.envelope_digests)
+                verification.remember(commit_id, marker, entry.envelope_digests, has_supersession=has_sup)
+        if self._snapshot_descriptors_eligible() and self.snapshot_descriptors is not None:
+            self.snapshot_descriptors.mark_verified(commit_id, has_supersession=has_sup)
         return marker
 
     # -- version decoding ---------------------------------------------
@@ -251,10 +275,14 @@ class TemporalReader:
             # Failed authentication, backend errors and interrupted reads must
             # not leave reusable admission behind in this scope.
             self.commit_cache.clear()
+            if self.snapshot_descriptors is not None:
+                self.snapshot_descriptors.clear()
             raise
 
     def get_commit_metadata(self, commit_id: int) -> Mapping[str, object] | None:
         if type(commit_id) is int and commit_id > 0:
+            if self._snapshot_descriptors_eligible():
+                return resolve_snapshot_metadata(self, commit_id)
             memo = self._catalog_for_targeted_read(commit_id)
             if memo is not None:
                 try:
@@ -307,67 +335,29 @@ class TemporalReader:
             if _validate_supersession:
                 self._verify_supersession(cached.commit)
             return cached.commit
-        try:
-            descriptor = json.loads(descriptor_payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise TemporalCorruptionError("invalid temporal commit descriptor") from exc
-        if not isinstance(descriptor, dict):
-            raise TemporalCorruptionError("temporal commit descriptor must be an object")
-        if descriptor.get("format_version") != 1 or descriptor.get("commit_id") != commit_id:
-            raise TemporalCorruptionError("invalid temporal commit descriptor")
-        version_ids = descriptor.get("version_ids")
-        record_digests = descriptor.get("record_digests")
-        if not isinstance(version_ids, list) or not isinstance(record_digests, list) or len(version_ids) != len(record_digests):
-            raise TemporalCorruptionError("invalid temporal commit record catalog")
-        if not version_ids:
-            raise TemporalCorruptionError("temporal commit contains no versions")
-        if not all(isinstance(value, str) for value in version_ids):
-            raise TemporalCorruptionError("temporal commit contains an invalid version ID")
-        if len(set(version_ids)) != len(version_ids):
-            raise TemporalCorruptionError("temporal commit contains duplicate version IDs")
-        try:
-            normalized_version_ids = [normalize_version_id(value) for value in version_ids]
-        except (TypeError, ValueError) as exc:
-            raise TemporalCorruptionError("temporal commit contains an invalid version ID") from exc
-        if normalized_version_ids != version_ids:
-            raise TemporalCorruptionError("temporal commit contains a non-canonical version ID")
-        if not all(
-            isinstance(value, str)
-            and len(value) == 64
-            and all(character in "0123456789abcdef" for character in value)
-            for value in record_digests
-        ):
-            raise TemporalCorruptionError("temporal commit contains an invalid record digest")
-        try:
-            system_time_us = descriptor["system_time_us"]
-            descriptor_metadata = descriptor.get("metadata", {})
-            if isinstance(system_time_us, bool) or not isinstance(system_time_us, int):
-                raise TypeError
-            if not isinstance(descriptor_metadata, dict):
-                raise TypeError
-            system_time = TemporalInstant(system_time_us)
-            metadata = immutable_metadata(descriptor_metadata)
-        except (KeyError, TypeError, ValueError) as exc:
-            raise TemporalCorruptionError("invalid temporal commit metadata") from exc
+        parsed = parse_commit_descriptor(commit_id, descriptor_payload)
         versions: list[TemporalVersion] = []
         sizes: list[int] = []
-        for ordinal, (version_id, expected_digest) in enumerate(zip(version_ids, record_digests)):
+        digests: list[bytes] = []
+        for ordinal, version_id in enumerate(parsed.version_ids):
+            expected_digest = parsed.digest_at(ordinal)
             envelope = self.store.get_metadata(temporal_record_key(commit_id, ordinal))
-            if envelope is None or hashlib.sha256(envelope).hexdigest() != expected_digest:
+            if envelope is None or hashlib.sha256(envelope).digest() != expected_digest:
                 raise TemporalCorruptionError("temporal commit record is missing or corrupt")
             sizes.append(len(envelope))
+            digests.append(expected_digest)
             version = self.decode_version(envelope)
             if version.version_id != version_id or version.commit_id != commit_id or version.commit_ordinal != ordinal:
                 raise TemporalCorruptionError("temporal commit record does not match its descriptor")
-            if version.system_time != system_time:
+            if version.system_time != parsed.system_time:
                 raise TemporalCorruptionError("temporal version system time does not match its commit")
             versions.append(version)
-        commit = TemporalCommit(commit_id, system_time, metadata, tuple(versions))
+        commit = TemporalCommit(commit_id, parsed.system_time, parsed.metadata, tuple(versions))
         if _validate_supersession:
             self._verify_supersession(commit)
         # Include incoming occupancy and replacement before admission. A
         # single oversized commit is returned normally but never retained.
-        incoming_bytes = len(descriptor_payload) + sum(sizes) + 32 * len(record_digests)
+        incoming_bytes = len(descriptor_payload) + sum(sizes) + 32 * len(digests)
         if incoming_bytes > _COMMIT_CACHE_MAX_BYTES:
             self.commit_cache.discard(cache_key)
         else:
@@ -375,7 +365,7 @@ class TemporalReader:
                 cache_key, CommitCacheEntry(
                     store=self.store, descriptor=descriptor_payload, envelope_sizes=tuple(sizes),
                     commit=commit, decoder=self.entity_serializer,
-                    envelope_digests=tuple(bytes.fromhex(digest) for digest in record_digests),
+                    envelope_digests=tuple(digests),
                     snapshot_supersession_validated=pinned and _validate_supersession,
                 ),
                 serialized_bytes=incoming_bytes, max_entries=_COMMIT_CACHE_MAX_ENTRIES,
@@ -419,28 +409,21 @@ class TemporalReader:
             self.store, self.sequence_key, self.store_path, self.sequence_filename)
         return self.get_version_through(version_id, last_commit_id)
 
+    def resolve_commit_ordinals(
+        self, commit_id: int, ordinals: Sequence[int]
+    ) -> dict[int, TemporalVersion] | None:
+        """Resolve one or more ordinals from a single commit without redundant decodes."""
+        return resolve_commit_ordinals_for_reader(self, commit_id, ordinals)
+
     def get_version_at(self, locator: bytes) -> TemporalVersion | None:
         """Return the version addressed by an opaque index locator."""
         commit_id, ordinal = decode_temporal_locator(locator)
-        memo = self._catalog_for_targeted_read(commit_id)
-        if memo is not None:
-            try:
-                envelope = memo.recheck_version(self.store, commit_id, ordinal)
-                if envelope is not None:
-                    # This decode belongs exclusively to the caller. The full
-                    # commit catalog, including identity and time, was validated
-                    # for these exact bytes; no decoded payload leaves a cache.
-                    return self.decode_version(envelope)
-            except BaseException:
-                self.commit_cache.clear()
-                memo.clear()
-                raise
-        commit = self.get_commit_cached(commit_id, _validate_supersession=False)
-        if commit is None:
-            return None
-        if ordinal >= len(commit.versions):
-            raise TemporalCorruptionError("temporal index locator ordinal is out of range")
-        return self.copy_payload(commit.versions[ordinal])
+        resolved = self.resolve_commit_ordinals(commit_id, (ordinal,))
+        return None if resolved is None else resolved[ordinal]
+
+    def get_versions_at(self, locators: Iterable[bytes]) -> dict[bytes, TemporalVersion | None]:
+        """Resolve distinct opaque locators grouped by commit."""
+        return resolve_locators_batch_for_reader(self, locators)
 
     def _catalog_for_targeted_read(self, commit_id: int) -> AdmissionCatalogMemo | None:
         memo = self.admission_catalog
@@ -619,8 +602,11 @@ class TemporalReader:
         last_commit_id, _ = read_temporal_sequence(
             self.store, self.sequence_key, self.store_path, self.sequence_filename)
         latest_visible = last_commit_id
+        snapshot_verified = self.snapshot_descriptors if self._snapshot_descriptors_eligible() else None
         # We only need to know whether the validated commit exists.
-        while latest_visible > 0 and self.get_commit_cached(
+        while latest_visible > 0 and not (
+            snapshot_verified is not None and snapshot_verified.is_verified(latest_visible)
+        ) and self.get_commit_cached(
             latest_visible, _validate_supersession=False
         ) is None:
             latest_visible -= 1

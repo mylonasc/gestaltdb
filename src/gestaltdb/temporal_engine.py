@@ -36,6 +36,7 @@ from .temporal import TemporalInput, TemporalInstant, TemporalIntervalInput
 from ._graph.entities import Edge, GraphEntityDictSerializer, Node
 from ._graph.temporal_admission import AdmissionCatalogMemo, EXPERIMENT_ENV
 from ._graph.temporal_cache import CommitCache
+from ._graph.temporal_snapshot_reads import SnapshotDescriptorCache
 from ._graph.temporal_view_verification import ViewPrefixVerification, uses_stock_json
 from ._graph.temporal_types import Clock, ExactEntry, Hydrator, IndexState, IndexWriter, LiveStore, PointInput, RangeEntry, RecordCatalog, RetractionIdentity, TemporalReadSource, VersionWrite
 from ._graph import temporal_indexes as _temporal_indexes
@@ -100,6 +101,7 @@ class TemporalEngine:
             type(store) is LMDBStore and uses_stock_json(entity_serializer)
         ) else None
         self._view_prefix_verification: ViewPrefixVerification | None = None
+        self._snapshot_descriptors: SnapshotDescriptorCache | None = None
         self._index_validation = _temporal_indexes.SnapshotIndexValidation.for_store(store)
         self._state_key = _temporal_indexes.INDEX_STATE_KEY if state_key is None else state_key
         self._stale_key = _STALE_INDEXES_METADATA_KEY if stale_key is None else stale_key
@@ -142,6 +144,7 @@ class TemporalEngine:
         child = self.rebound(store, store_path=store_path)
         if type(store) is LMDBReadSnapshotStore and store.parent is self._store:
             child._view_prefix_verification = self._view_prefix_owner
+            child._snapshot_descriptors = SnapshotDescriptorCache(store)
         return child
 
     @property
@@ -161,6 +164,8 @@ class TemporalEngine:
             self._admission_owner.clear()
         if self._view_prefix_owner is not None:
             self._view_prefix_owner.clear()
+        if self._snapshot_descriptors is not None:
+            self._snapshot_descriptors.clear()
         if self._index_validation is not None:
             self._index_validation.stamp = None
 
@@ -173,9 +178,12 @@ class TemporalEngine:
             self._admission_owner.clear()
         if self._view_prefix_owner is not None and store is self._store:
             self._view_prefix_owner.clear()
+        if self._snapshot_descriptors is not None and self._snapshot_descriptors.store is store:
+            self._snapshot_descriptors.clear()
 
     def reader(self) -> _temporal_reads.TemporalReader:
         """Return the store-bound historical read capability for this scope."""
+        stock_json = uses_stock_json(self._entity_serializer)
         return _temporal_reads.TemporalReader(
             store=self._store,
             entity_serializer=self._entity_serializer,
@@ -189,7 +197,11 @@ class TemporalEngine:
             admission_catalog=self._admission_catalog,
             view_prefix_verification=(
                 self._view_prefix_verification
-                if self._view_prefix_verification is not None and uses_stock_json(self._entity_serializer) else None
+                if self._view_prefix_verification is not None and stock_json else None
+            ),
+            snapshot_descriptors=(
+                self._snapshot_descriptors
+                if self._snapshot_descriptors is not None and stock_json else None
             ),
         )
 
@@ -311,6 +323,10 @@ class TemporalEngine:
         """Return the version addressed by an opaque index locator."""
         return self.reader().get_version_at(locator)
 
+    def get_versions_at(self, locators: Iterable[bytes]) -> dict[bytes, TemporalVersion | None]:
+        """Resolve distinct opaque index locators grouped by commit."""
+        return self.reader().get_versions_at(locators)
+
     def get_version_through(self, version_id: str, through_commit: int) -> TemporalVersion | None:
         """Return the latest version with an ID up to a commit horizon."""
         return self.reader().get_version_through(version_id, through_commit)
@@ -345,6 +361,22 @@ class TemporalEngine:
         """Iterate edge versions, using the logical-history index when filtered."""
         return self.history().iter_edge_versions(
             logical_id, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
+
+    def iter_node_versions_batch(self, logical_ids: Iterable[str], *, system_time: PointInput | None = None,
+                                 through_commit: int | None = None, horizon_policy: HorizonPolicy | None = None,
+                                 knowledge_horizon: HorizonInput | None = None) -> Iterator[tuple[str, NodeVersion]]:
+        """Stream ``(logical_id, version)`` pairs for multiple nodes with one horizon validation."""
+        return self.history().iter_node_versions_batch(
+            logical_ids, system_time=system_time, through_commit=through_commit,
+            horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
+
+    def iter_edge_versions_batch(self, logical_ids: Iterable[str], *, system_time: PointInput | None = None,
+                                 through_commit: int | None = None, horizon_policy: HorizonPolicy | None = None,
+                                 knowledge_horizon: HorizonInput | None = None) -> Iterator[tuple[str, EdgeVersion]]:
+        """Stream ``(logical_id, version)`` pairs for multiple edges with one horizon validation."""
+        return self.history().iter_edge_versions_batch(
+            logical_ids, system_time=system_time, through_commit=through_commit,
             horizon_policy=horizon_policy, knowledge_horizon=knowledge_horizon)
 
     # -- point-in-time selection -------------------------------------------

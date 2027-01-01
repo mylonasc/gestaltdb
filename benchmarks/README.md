@@ -286,6 +286,34 @@ write admission to the metadata-only accessor. Graph counts and summary,
 index readiness, gaps, and captured blobs matched in all four runs. This
 measures one workload with the integration, not a general release speedup.
 
+### Native LMDB batch logical-history lookup (#635)
+
+```bash
+uv run --extra lmdb python -m benchmarks.temporal_batch_history \
+  --commits 4 --width 2000 --batch-size 2000 --repeats 3
+```
+
+Compares per-ID `iter_node_versions(lid)` loops against
+`iter_node_versions_batch(ids)` inside one LMDB writer transaction for 2,000
+fresh IDs and 2,000 existing IDs across 2,000-version commits. Local 3-repeat
+LMDB median: `fresh_ids` dropped from `3,785.05 → 36.91 ms` (102.6× speedup;
+`system_horizon` calls `2,000 → 1`); `existing_ids` dropped from
+`7,526.03 → 85.14 ms` (88.4× speedup; `system_horizon` calls `2,000 → 1`).
+
+### Native LMDB read-snapshot targeted version decode (#636)
+
+```bash
+uv run --extra lmdb python -m benchmarks.temporal_snapshot_targeted_reads \
+  --commits 16 --width 2000 --repeats 5
+```
+
+Measures warm pinned LMDB `GraphReadView` hydration of 64 targeted locators
+plus 16 commit-metadata reads across 16 wide commits (2,000 versions each),
+comparing full-commit fallback against targeted snapshot decoding. Local
+5-repeat LMDB median: `497.09 → 27.13 ms` (18.3× speedup for `get_version_at`,
+18.5× for `get_versions_at`), `decode_version` calls `30,000 → 60` (500×
+reduction), and `commit_cache` occupancy `16 → 1` (no wide-commit thrashing).
+
 ### Native LMDB temporal view setup (#630)
 
 ```bash
