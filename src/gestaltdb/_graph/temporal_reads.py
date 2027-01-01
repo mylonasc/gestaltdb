@@ -484,10 +484,10 @@ class TemporalReader:
         stale, each distinct target is located via the index and then
         authenticated through its commit descriptor/digest, exact version ID,
         commit/ordinal agreement and visibility. A miss cannot prove
-        nonexistence without coverage: index misses trigger one bounded
-        canonical pass, and an omission despite claimed coverage raises
-        corruption. Deferred or absent indexes use one bounded canonical pass
-        per batch. This never repairs or publishes indexes and never reuses
+        nonexistence without an exact state-bound coverage proof. Otherwise,
+        index misses trigger one bounded canonical pass, and an omission
+        despite claimed coverage raises corruption. Deferred or absent indexes
+        use one bounded canonical pass per batch. This never repairs or publishes indexes and never reuses
         same-batch or future records: ``through_commit`` must be captured
         before the batch's own commit is published.
         """
@@ -503,31 +503,32 @@ class TemporalReader:
             raise
 
     def _strict_miss_has_member(self, commit_id: int, missing: set[str],
-                                memo: AdmissionCatalogMemo | None) -> bool:
+                                memo: AdmissionCatalogMemo | None) -> tuple[bool, tuple[str, ...] | None]:
+        """Return membership and authenticated locator order, even without a cache entry."""
         key = (id(self.store), commit_id)
         can_remember = False
         before = None
         if memo is not None:
             members = memo.recheck(self.store, commit_id)
             if members is not None:
-                return not missing.isdisjoint(members)
+                return not missing.isdisjoint(members.version_ids), members.ordered_ids or None
             can_remember = memo.can_remember(commit_id)
             if can_remember:
                 before = self.commit_cache.lookup(key)
         commit = self.get_commit_cached(commit_id, _validate_supersession=False)
         if commit is None:
-            return False
+            return False, ()
+        ordered_ids = tuple(version.version_id for version in commit.versions)
         if memo is not None and can_remember:
             entry = self.commit_cache.lookup(key)
             # Export only a just-validated decode, not an older local hit.
             if entry is not None and entry is not before and entry.commit is commit:
-                ordered_ids = tuple(version.version_id for version in commit.versions)
                 ids = frozenset(ordered_ids)
                 memo.remember(commit_id, hashlib.sha256(entry.descriptor).digest(), entry.envelope_digests, ids,
                               has_supersession=any(v.supersedes_version_id is not None for v in commit.versions),
                               ordered_ids=ordered_ids)
-                return not missing.isdisjoint(ids)
-        return any(version.version_id in missing for version in commit.versions)
+                return not missing.isdisjoint(ids), ordered_ids
+        return not missing.isdisjoint(ordered_ids), ordered_ids
 
     def _get_versions_through_batch(
         self, version_ids: object, through_commit: int

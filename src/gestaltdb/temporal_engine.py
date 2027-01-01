@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, ContextManager, Iterable, Iterator, Literal, Mapping, Sequence, cast, overload
 
 if TYPE_CHECKING:
-    from .kvstores import KVStore
+    from .kvstores import KVStore, KVTransaction
     from .readview import GraphReadView
 
 from .horizons import HorizonInput, HorizonPolicy
@@ -46,8 +46,6 @@ from ._graph.temporal_admission import (
     EXPERIMENT_ENV,
     ScopeVersionCoverage,
     VersionCoverageTracker,
-    capture_pre_commit_sequence,
-    resolve_post_commit_sequence,
 )
 from ._graph.temporal_cache import CommitCache
 from ._graph.temporal_snapshot_reads import SnapshotDescriptorCache
@@ -157,30 +155,27 @@ class TemporalEngine:
         if type(store) is LMDBTransactionStore and store.parent is self._store:
             if store.write:
                 child._admission_catalog = self._admission_owner
-            if self._version_coverage_owner is not None:
-                start_seq: int | None = (
-                    int(store.txn.id()) if not store.write else store.parent.current_snapshot_sequence()
-                )
+            if self._version_coverage_owner is not None and store._base_sequence is not None:
                 child._version_coverage = ScopeVersionCoverage(
                     self._version_coverage_owner,
                     store,
-                    start_sequence=start_seq,
+                    start_sequence=store._base_sequence,
                     readonly=not store.write,
                 )
         elif type(store) is PyRexTransactionStore and store.parent is self._store:
+            # Writer reads aren't pinned; the runtime also lacks a sequence
+            # from the commit operation itself. Keep canonical miss verification.
             child._admission_catalog = self._admission_owner
-            if self._version_coverage_owner is not None:
-                child._version_coverage = ScopeVersionCoverage(
-                    self._version_coverage_owner,
-                    store,
-                    start_sequence=store.parent.current_snapshot_sequence(),
-                    readonly=False,
-                )
         return child
 
-    def _finalize_committed_admission(self, commit_sequence: int | None) -> None:
-        if self._version_coverage is not None:
-            self._version_coverage.finalize_commit(commit_sequence, self._admission_catalog)
+    def _commit_transaction(self, store: LMDBTransactionStore | PyRexTransactionStore | KVTransaction) -> None:
+        try:
+            store.commit()
+        except BaseException:
+            self._discard_failed_admission()
+            raise
+        if self._version_coverage is not None and type(store) is LMDBTransactionStore:
+            self._version_coverage.finalize_commit(store._committed_sequence, self._admission_catalog)
 
     def _discard_failed_admission(self) -> None:
         if self._admission_catalog is not None:
@@ -533,28 +528,20 @@ class TemporalEngine:
         with self.write_guard():
             if getattr(self._store, "supports_transactions", False) and not self._transaction_bound:
                 tx_store = self._store.transaction()
-                child = self.spawn_transaction_scope(tx_store)
+                child = None
                 try:
+                    child = self.spawn_transaction_scope(tx_store)
                     result = child.commit_direct(writes, normalized_metadata, write_mode)
                 except BaseException:
-                    child._discard_failed_admission()
+                    if child is not None:
+                        child._discard_failed_admission()
                     tx_store.rollback()
                     raise
                 else:
-                    start_seq = (
-                        None if child._version_coverage is None
-                        else child._version_coverage.start_sequence
-                    )
-                    expected_seq = capture_pre_commit_sequence(tx_store, start_seq)
-                    try:
-                        tx_store.commit()
-                    except BaseException:
-                        child._discard_failed_admission()
-                        raise
-                    commit_seq = resolve_post_commit_sequence(tx_store, expected_seq)
-                    child._finalize_committed_admission(commit_seq)
+                    child._commit_transaction(tx_store)
                 finally:
-                    child.invalidate_commit_cache()
+                    if child is not None:
+                        child.invalidate_commit_cache()
             else:
                 result = self.commit_direct(writes, normalized_metadata, write_mode)
         if rebuild_after:

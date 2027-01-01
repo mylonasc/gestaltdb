@@ -5,11 +5,12 @@ from __future__ import annotations
 import pytest
 
 from gestaltdb._graph import temporal_admission as admission
-from gestaltdb._graph import temporal_indexes as indexes
+from gestaltdb._graph import temporal_indexes as indexes, temporal_reads
 from gestaltdb._graph.temporal_keys import _TEMPORAL_RECORD_PREFIX
 from gestaltdb._graph.temporal_reads import TemporalReader
 from gestaltdb.graphdb import Edge, GraphDB, Node
-from gestaltdb.kvstores import LMDBTransactionStore, PyRexTransactionStore
+from gestaltdb.kvstores import LMDBStore, LMDBTransactionStore, PyRexTransactionStore
+from gestaltdb._kv_keys import _index_key
 from gestaltdb.versioning import NodeVersionWrite, TemporalCorruptionError
 
 MISSING = "00000000-0000-4000-8000-000000000001"
@@ -90,6 +91,7 @@ def _lookup(db: GraphDB, horizon: int, ids: tuple[str, ...] = (MISSING,)):
         return tx.temporal.get_versions_through_batch(ids, horizon)
 
 
+@pytest.mark.parametrize("backend_spec", TX_BACKENDS[:1], indirect=True)
 def test_default_strict_miss_is_o1_across_commits_and_current_writes(graph, decodes, record_reads):
     assert graph.temporal._admission_owner is None
     assert graph.temporal._version_coverage_owner is not None
@@ -148,18 +150,18 @@ def test_cold_reopen_verifies_once_then_o1_and_catches_preexisting_omission(back
         c2 = _write(db, 2, 4).versions[0]
         _write(db, 3, 4)
 
-    # Healthy cold reopen: first miss verifies commits 1..3 once, then second miss is O(1).
+    # Only LMDB writer transactions can reuse a proof of a previous scan.
     with GraphDB.open(db_path, backend_options=options) as db:
         decodes.clear()
         assert _lookup(db, 3) == {MISSING: None}
         assert len(decodes) == 12
         decodes.clear()
         assert _lookup(db, 3) == {MISSING: None}
-        assert not decodes
+        assert len(decodes) == (0 if backend == "lmdb" else 12)
         _write(db, 4, 4)
         decodes.clear()
         assert _lookup(db, 4) == {MISSING: None}
-        assert not decodes
+        assert len(decodes) == (0 if backend == "lmdb" else 16)
 
         # Now omit commit 2's locator on disk and reopen cold.
         gen = db.temporal.reader()._usable_version_index_generation(4)
@@ -236,6 +238,7 @@ def test_post_commit_untrusted_mutation_in_same_tx_does_not_advance_coverage(gra
         _lookup(graph, 2, (c2.version_id,))
 
 
+@pytest.mark.parametrize("backend_spec", TX_BACKENDS[:1], indirect=True)
 def test_multiple_commits_in_one_transaction_stay_o1(graph, decodes):
     _write(graph, 1, 4)
     decodes.clear()
@@ -258,7 +261,8 @@ def test_multiple_commits_in_one_transaction_stay_o1(graph, decodes):
 
 def test_rollback_deferred_index_and_non_stock_codec_fail_closed(graph, decodes, monkeypatch):
     _write(graph, 1, 4)
-    assert graph.temporal._version_coverage_owner.snapshot() is not None
+    if isinstance(graph.store, LMDBStore):
+        assert graph.temporal._version_coverage_owner.snapshot() is not None
 
     with pytest.raises(RuntimeError, match="abort"):
         with graph.transaction() as tx:
@@ -277,7 +281,8 @@ def test_rollback_deferred_index_and_non_stock_codec_fail_closed(graph, decodes,
     # Rebuild restores clean indexes and coverage can re-establish
     graph.temporal.rebuild_temporal_indexes()
     assert _lookup(graph, 2) == {MISSING: None}
-    assert graph.temporal._version_coverage_owner.snapshot() is not None
+    if isinstance(graph.store, LMDBStore):
+        assert graph.temporal._version_coverage_owner.snapshot() is not None
 
     # Monkeypatched serializer bypasses coverage completely
     def reject(_payload):
@@ -291,9 +296,82 @@ def test_rollback_deferred_index_and_non_stock_codec_fail_closed(graph, decodes,
 def test_read_snapshot_reuses_sequence_coverage(graph, decodes, record_reads):
     _write(graph, 1, 4)
     _write(graph, 2, 4)
+    # The first pinned PyRex snapshot establishes coverage; writers cannot.
+    with graph.current_read_view() as view:
+        assert view.temporal.get_versions_through_batch((MISSING,), 2) == {MISSING: None}
     decodes.clear()
     record_reads.clear()
     with graph.current_read_view() as view:
         assert view.temporal.get_versions_through_batch((MISSING,), 2) == {MISSING: None}
     assert not decodes
     assert not record_reads
+
+
+def _omit_locator(db, version):
+    gen = db.temporal.reader()._usable_version_index_generation(version.commit_id)
+    name = indexes.index_name(indexes.VERSION_INDEX, gen)
+    db.store.delete_index_entry(name, [version.version_id.encode("ascii")], db.temporal.locator(version.commit_id, 0))
+
+
+@pytest.mark.parametrize("backend_spec", TX_BACKENDS[:1], indirect=True)
+def test_lmdb_noop_write_does_not_certify_next_sequence(graph):
+    version = _write(graph, 1).versions[0]
+    before = graph.store.current_snapshot_sequence()
+    with graph.transaction() as tx:
+        tx.store.delete_node(b"nonexistent")
+    assert graph.store.current_snapshot_sequence() == before
+    _omit_locator(graph, version)
+    with pytest.raises(TemporalCorruptionError, match="omitted authenticated membership"):
+        _lookup(graph, 1, (version.version_id,))
+
+
+@pytest.mark.parametrize("backend_spec", TX_BACKENDS[:1], indirect=True)
+def test_lmdb_native_write_disables_coverage(graph):
+    version = _write(graph, 1).versions[0]
+    with graph.transaction() as tx:
+        generation = tx.temporal.reader()._usable_version_index_generation(1)
+        name = indexes.index_name(indexes.VERSION_INDEX, generation)
+        locator = tx.temporal.locator(1, 0)
+        native_key = _index_key(name, [version.version_id.encode("ascii")], locator)
+        assert tx.store.txn.delete(native_key, db=graph.store.index_db)
+        with pytest.raises(TemporalCorruptionError, match="omitted authenticated membership"):
+            tx.temporal.get_versions_through_batch((version.version_id,), 1)
+
+
+@pytest.mark.parametrize("when", ["during", "after"])
+@pytest.mark.parametrize("backend_spec", TX_BACKENDS[1:], indirect=True)
+def test_pyrex_interleaved_store_write_does_not_certify_coverage(graph, monkeypatch, when):
+    version = _write(graph, 1).versions[0]
+    if when == "during":
+        with graph.transaction() as tx:
+            _omit_locator(graph, version)
+            with pytest.raises(TemporalCorruptionError, match="omitted authenticated membership"):
+                tx.temporal.get_versions_through_batch((version.version_id,), 1)
+    else:
+        original = PyRexTransactionStore.commit
+
+        def interleaved_commit(store):
+            original(store)
+            _omit_locator(graph, version)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(PyRexTransactionStore, "commit", interleaved_commit)
+            _write(graph, 2)
+        with pytest.raises(TemporalCorruptionError, match="omitted authenticated membership"):
+            _lookup(graph, 2, (version.version_id,))
+
+
+def test_cold_scan_certifies_commit_too_large_to_cache(tmp_path, monkeypatch, decodes):
+    pytest.importorskip("lmdb")
+    monkeypatch.delenv(admission.EXPERIMENT_ENV, raising=False)
+    path = tmp_path / "oversized"
+    with GraphDB.create(path, backend="lmdb", serializer="json") as db:
+        _write(db, 1)
+    monkeypatch.setattr(temporal_reads, "_COMMIT_CACHE_MAX_BYTES", 1)
+    with GraphDB.open(path) as db:
+        decodes.clear()
+        assert _lookup(db, 1) == {MISSING: None}
+        assert len(decodes) == 4
+        decodes.clear()
+        assert _lookup(db, 1) == {MISSING: None}
+        assert not decodes

@@ -43,9 +43,10 @@ from ..versioning import (
     normalize_version_id,
 )
 from ..ingestion import IndexMaintenanceMode
+from ..kvstores import LMDBTransactionStore
 from . import index_maintenance as _index_maintenance
 from . import temporal_indexes as _temporal_indexes
-from .temporal_admission import StagedCatalogEntry, authorize_temporal_write
+from .temporal_admission import AdmissionCatalogMemo, authorize_temporal_write
 from .temporal_view_verification import uses_stock_json
 from .entities import Edge, Node
 from .entities import GraphEntityDictSerializer
@@ -399,7 +400,12 @@ class TemporalCommitter:
                     published_generation,
                     pending_marker=(commit_id, marker),
                 )
-            store.put_metadata(temporal_visible_key(commit_id), marker)
+            marker_key = temporal_visible_key(commit_id)
+            if type(store) is LMDBTransactionStore:
+                if not store._insert_metadata(marker_key, marker):
+                    raise TemporalCorruptionError("temporal sequence would overwrite an existing marker")
+            else:
+                store.put_metadata(marker_key, marker)
         commit = self.reader.get_commit(commit_id)
         if commit is None:
             raise TemporalCorruptionError("new temporal commit was not visible after publication")
@@ -411,18 +417,17 @@ class TemporalCommitter:
                 and "temporal" not in _index_maintenance.load_stale_indexes(store, self.reader.stale_key)
             ):
                 coverage.record_commit(previous_commit_id, commit_id, published_generation)
-                if self.reader.admission_catalog is not None:
-                    coverage.stage_catalog(
-                        StagedCatalogEntry(
-                            commit_id=commit_id,
-                            marker=marker,
-                            envelope_digests=tuple(bytes.fromhex(d) for d in record_digests),
-                            ordered_version_ids=tuple(version_id for version_id, _ in prepared),
-                            has_supersession=any(
-                                item[5] is not None for item in prepared_inputs
-                            ),
+                catalog = self.reader.admission_catalog
+                if coverage.is_clean() and catalog is not None and catalog.can_remember(commit_id):
+                    if coverage.staged_catalog is None:
+                        coverage.staged_catalog = AdmissionCatalogMemo()
+                    if coverage.staged_catalog.can_remember(commit_id):
+                        ids = tuple(version_id for version_id, _ in prepared)
+                        coverage.staged_catalog.remember(
+                            commit_id, marker, tuple(bytes.fromhex(digest) for digest in record_digests),
+                            frozenset(ids), has_supersession=any(item[5] is not None for item in prepared_inputs),
+                            ordered_ids=ids,
                         )
-                    )
             else:
                 coverage.taint()
         return commit

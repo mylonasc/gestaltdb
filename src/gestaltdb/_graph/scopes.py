@@ -31,8 +31,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .temporal_admission import capture_pre_commit_sequence, resolve_post_commit_sequence
-
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from ..graphdb import GraphDB
@@ -91,18 +89,7 @@ def transaction_graph_scope(parent: GraphDB, **options: object) -> Iterator[Grap
             store.rollback()
             raise
         else:
-            start_seq = (
-                None if child.temporal._version_coverage is None
-                else child.temporal._version_coverage.start_sequence
-            )
-            expected_seq = capture_pre_commit_sequence(store, start_seq)
-            try:
-                store.commit()
-            except BaseException:
-                child.temporal._discard_failed_admission()
-                raise
-            commit_seq = resolve_post_commit_sequence(store, expected_seq)
-            child.temporal._finalize_committed_admission(commit_seq)
+            child.temporal._commit_transaction(store)
             parent._typed_adjacency_count_cache.clear()
         finally:
             if child is not None:

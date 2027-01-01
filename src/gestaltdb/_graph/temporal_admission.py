@@ -10,14 +10,7 @@ from sys import getsizeof
 from threading import Lock
 from typing import TYPE_CHECKING, Iterator, Mapping, Sequence
 
-from ..kvstores import (
-    LMDBReadSnapshotStore,
-    LMDBStore,
-    LMDBTransactionStore,
-    PyRexReadSnapshotStore,
-    PyRexStore,
-    PyRexTransactionStore,
-)
+from ..kvstores import LMDBReadSnapshotStore, PyRexReadSnapshotStore
 from ..versioning import TemporalCorruptionError, immutable_metadata
 from . import temporal_indexes as _temporal_indexes
 from .temporal_keys import (
@@ -29,7 +22,7 @@ from .temporal_keys import (
 from .temporal_view_verification import uses_stock_json
 
 if TYPE_CHECKING:
-    from ..kvstores import KVStore
+    from ..kvstores import KVStore, LMDBStore, PyRexStore
     from ..versioning import TemporalVersion
     from .temporal_reads import TemporalReader
 
@@ -46,17 +39,6 @@ class _VerifiedCoverage:
     sequence: int
     generation: int
     through_commit: int
-
-
-@dataclass(frozen=True, slots=True)
-class StagedCatalogEntry:
-    """Validated commit catalog staged inside a transaction until commit succeeds."""
-
-    commit_id: int
-    marker: bytes
-    envelope_digests: tuple[bytes, ...]
-    ordered_version_ids: tuple[str, ...]
-    has_supersession: bool
 
 
 class VersionCoverageTracker:
@@ -110,7 +92,7 @@ class ScopeVersionCoverage:
         self.local_generation: int | None = None
         self.local_through: int = 0
         self.tainted: bool = False
-        self.staged_catalog: list[StagedCatalogEntry] = []
+        self.staged_catalog: AdmissionCatalogMemo | None = None
 
     def is_clean(self) -> bool:
         return not self.tainted and not getattr(self.store, "_untrusted_temporal_write", False)
@@ -144,39 +126,23 @@ class ScopeVersionCoverage:
             self.local_generation = generation
             self.local_through = commit_id
 
-    def stage_catalog(self, entry: StagedCatalogEntry) -> None:
-        if self.is_clean():
-            self.staged_catalog.append(entry)
-
     def taint(self) -> None:
         self.tainted = True
         self.local_generation = None
         self.local_through = 0
-        self.staged_catalog.clear()
+        self.staged_catalog = None
 
-    def finalize_commit(
-        self,
-        commit_sequence: int | None,
-        admission_catalog: AdmissionCatalogMemo | None = None,
-    ) -> None:
+    def finalize_commit(self, commit_sequence: int | None, catalog: AdmissionCatalogMemo | None) -> None:
+        staged, self.staged_catalog = self.staged_catalog, None
         if self.readonly:
             return
-        if not self.is_clean() or commit_sequence is None:
+        if not self.is_clean():
             self.owner.clear()
-            self.staged_catalog.clear()
             return
-        if admission_catalog is not None and self.staged_catalog:
-            for item in self.staged_catalog:
-                if admission_catalog.can_remember(item.commit_id):
-                    admission_catalog.remember(
-                        item.commit_id,
-                        item.marker,
-                        item.envelope_digests,
-                        frozenset(item.ordered_version_ids),
-                        has_supersession=item.has_supersession,
-                        ordered_ids=item.ordered_version_ids,
-                    )
-        self.staged_catalog.clear()
+        if commit_sequence is None:
+            return  # No authoritative new state identity. Keep any older proof at its original sequence.
+        if staged is not None and catalog is not None:
+            staged.transfer_to(catalog)
         if self.local_generation is not None and self.local_through > 0:
             self.owner.publish(commit_sequence, self.local_generation, self.local_through)
             return
@@ -199,24 +165,6 @@ def authorize_temporal_write(store: KVStore) -> Iterator[None]:
         yield
     finally:
         setattr(store, "_authorized_temporal_depth", getattr(store, "_authorized_temporal_depth") - 1)
-
-
-def capture_pre_commit_sequence(store: KVStore, start_sequence: int | None) -> int | None:
-    """Capture the exact LMDB commit sequence before ``store.commit()``."""
-    if type(store) is LMDBTransactionStore and store.write:
-        if not getattr(store, "_wrote_any", True):
-            return start_sequence
-        return int(store.txn.id())
-    return None
-
-
-def resolve_post_commit_sequence(store: KVStore, expected_sequence: int | None) -> int | None:
-    """Resolve the committed MVCC sequence immediately after ``store.commit()``."""
-    if type(store) is LMDBTransactionStore and store.write:
-        return expected_sequence
-    if type(store) is PyRexTransactionStore:
-        return store.parent.current_snapshot_sequence()
-    return None
 
 
 def verify_commit_version_index_complete(
@@ -253,21 +201,13 @@ def strict_miss_scan_with_coverage(
     check_index_completeness = coverage is not None and coverage.is_clean()
     all_indexed = check_index_completeness
     for commit_id in range(verified_prefix + 1, through_commit + 1):
-        if reader._strict_miss_has_member(commit_id, missing, memo):
+        has_member, ordered_ids = reader._strict_miss_has_member(commit_id, missing, memo)
+        if has_member:
             raise TemporalCorruptionError(
                 "temporal version index omitted authenticated membership"
             )
         if all_indexed:
-            ordered_ids: Sequence[str] | None = None
-            entry = reader.commit_cache.lookup((id(reader.store), commit_id))
-            if entry is not None:
-                ordered_ids = tuple(version.version_id for version in entry.commit.versions)
-            elif memo is not None:
-                ordered_ids = memo.ordered_version_ids(commit_id)
-            if ordered_ids is None:
-                if reader.store.get_metadata(temporal_visible_key(commit_id)) is not None:
-                    all_indexed = False
-            elif not verify_commit_version_index_complete(
+            if ordered_ids is None or not verify_commit_version_index_complete(
                 reader.store, generation, commit_id, ordered_ids
             ):
                 all_indexed = False
@@ -313,7 +253,17 @@ class AdmissionCatalogMemo:
         catalog = _Catalog(marker, b"".join(digests), ids, has_supersession, ordered_ids)
         # Account for retained objects, not mapping/allocator overhead or RSS.
         size = sum(map(getsizeof, (commit_id, (catalog, 0), 0, catalog, marker, catalog.record_digests, ids)))
-        size += sum(map(getsizeof, ids))
+        size += getsizeof(ordered_ids) + sum(map(getsizeof, ids))
+        self._remember(commit_id, catalog, size)
+
+    def transfer_to(self, target: AdmissionCatalogMemo) -> None:
+        """Merge a transaction-local catalog after its commit succeeds."""
+        with self._lock:
+            entries = tuple(self._entries.items())
+        for commit_id, (entry, size) in entries:
+            target._remember(commit_id, entry, size)
+
+    def _remember(self, commit_id: int, catalog: _Catalog, size: int) -> None:
         with self._lock:
             old = self._entries.get(commit_id)
             retained = self.retained_bytes - (0 if old is None else old[1])
@@ -321,13 +271,6 @@ class AdmissionCatalogMemo:
                 return
             self._entries[commit_id] = catalog, size
             self.retained_bytes = retained + size
-
-    def ordered_version_ids(self, commit_id: int) -> tuple[str, ...] | None:
-        with self._lock:
-            entry = self._entries.get(commit_id)
-        if entry is None or not entry[0].ordered_ids:
-            return None
-        return entry[0].ordered_ids
 
     def _recheck(self, store: KVStore, commit_id: int, *, ordinals: frozenset[int] = frozenset(),
                  require_no_supersession: bool = False) -> tuple[_Catalog, bytes, dict[int, bytes]] | None:
@@ -356,9 +299,9 @@ class AdmissionCatalogMemo:
                 selected[i] = envelope
         return catalog, descriptor, selected
 
-    def recheck(self, store: KVStore, commit_id: int) -> frozenset[str] | None:
+    def recheck(self, store: KVStore, commit_id: int) -> _Catalog | None:
         validated = self._recheck(store, commit_id)
-        return None if validated is None else validated[0].version_ids
+        return None if validated is None else validated[0]
 
     def recheck_version(self, store: KVStore, commit_id: int, ordinal: int) -> bytes | None:
         selected = self.recheck_versions(store, commit_id, frozenset((ordinal,)))
