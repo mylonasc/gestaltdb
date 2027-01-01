@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## 0.18.4 — Temporal batch history and pinned snapshot read performance
+
+- Add transaction/snapshot-scoped batch logical-history lookups
+  (`iter_node_versions_batch`, `iter_edge_versions_batch`, and
+  `iter_claim_versions_batch` on `TemporalEngine`, `EpistemicEngine`,
+  `TemporalHistory`, and `GraphReadView`) that resolve `system_horizon` and
+  verify temporal index freshness once per batch, group hits by commit, and
+  stream `(logical_id, version)` pairs in ascending `(commit_id, commit_ordinal)`
+  order without caching horizons across subsequent writes (#635).
+- Add targeted single-version and grouped locator decoding (`get_version_at`,
+  `get_versions_at`, indexed history reads, and `GraphReadView` / snapshot
+  `get_temporal_commit_metadata`) on immutable stock-JSON LMDB read snapshots
+  backed by a snapshot-scoped bounded descriptor cache (#636). Sibling envelope
+  existence and SHA-256 digests are authenticated once per commit per snapshot
+  while only requested ordinals are semantically decoded; metadata-only reads
+  skip full-commit decoding only when prior full validation of the exact commit
+  marker proved no supersession links exist.
+- Reuse LMDB MVCC sequence-verified (`txn.id()`) view prefixes across repeated
+  fresh `open_read_view()` calls on unchanged LMDB snapshots so prefix reads
+  stay O(1) until any write advances `txn.id()` or the cache is invalidated
+  (#630).
+- Speed up detached `Node`/`Edge` payload cloning in `TemporalReader.copy_payload`
+  while preserving full mutation isolation, subclass/extra-attribute parity, and
+  cyclic-container `deepcopy` fallback.
+
+Public version payloads remain detached. No storage format changed and no
+migration is required.
+
 ## 0.18.3 — Temporal commit lookup performance
 
 - Reuse decoded commit records between history and metadata lookups within the
