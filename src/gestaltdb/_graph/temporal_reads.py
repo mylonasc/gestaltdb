@@ -12,7 +12,6 @@ Mutable hits always recheck descriptors, markers, envelopes and targets.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -59,6 +58,8 @@ from .temporal_keys import (
 from .temporal_sequence import read_temporal_sequence
 from .temporal_admission import AdmissionCatalogMemo, resolve_indexed_hits
 from .temporal_snapshot_reads import (
+    clone_edge_payload,
+    clone_node_payload,
     parse_commit_descriptor,
     resolve_commit_ordinals_for_reader,
     resolve_locators_batch_for_reader,
@@ -122,6 +123,7 @@ class TemporalReader:
                 self.commit_cache.clear()
                 if self.snapshot_descriptors is not None:
                     self.snapshot_descriptors.clear()
+                verification.clear_verified_sequence()
                 raise
             if warm is not None:
                 warm_marker, has_sup = warm
@@ -129,11 +131,18 @@ class TemporalReader:
                     self.snapshot_descriptors.mark_verified(commit_id, has_supersession=has_sup)
                 return warm_marker
             prior = self.commit_cache.lookup(key)
-        commit = self.get_commit_cached(commit_id, _validate_supersession=False)
+        try:
+            commit = self.get_commit_cached(commit_id, _validate_supersession=False)
+        except BaseException:
+            if verification is not None:
+                verification.clear_verified_sequence()
+            raise
         if commit is None:
             return None
         marker = self.store.get_metadata(temporal_visible_key(commit_id))
         if marker is None:
+            if verification is not None:
+                verification.clear_verified_sequence()
             raise TemporalCorruptionError("temporal commit marker disappeared during view verification")
         has_sup = any(version.supersedes_version_id is not None for version in commit.versions)
         if verification is not None:
@@ -141,7 +150,10 @@ class TemporalReader:
             # Only publish evidence from a fresh decode, not cached values
             # that could have been decoded before the stock-codec check.
             if entry is not None and entry is not prior and entry.commit is commit:
-                verification.remember(commit_id, marker, entry.envelope_digests, has_supersession=has_sup)
+                verification.remember(
+                    commit_id, marker, entry.envelope_digests,
+                    has_supersession=has_sup, store=self.store,
+                )
         if self._snapshot_descriptors_eligible() and self.snapshot_descriptors is not None:
             self.snapshot_descriptors.mark_verified(commit_id, has_supersession=has_sup)
         return marker
@@ -242,9 +254,9 @@ class TemporalReader:
     def copy_payload(version: VersionT) -> VersionT:
         """Detach mutable entity payloads from a cached version."""
         if isinstance(version, NodeVersion) and version.node is not None:
-            return cast(VersionT, replace(version, node=copy.deepcopy(version.node)))
+            return cast(VersionT, replace(version, node=clone_node_payload(version.node)))
         if isinstance(version, EdgeVersion) and version.edge is not None:
-            return cast(VersionT, replace(version, edge=copy.deepcopy(version.edge)))
+            return cast(VersionT, replace(version, edge=clone_edge_payload(version.edge)))
         # Claim and its recursively frozen provenance are immutable values.
         return version
 

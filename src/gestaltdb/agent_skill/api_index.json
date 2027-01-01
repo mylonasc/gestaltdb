@@ -4,7 +4,7 @@
     "src/gestaltdb/graphdb.py": "0e264ab53e1003e240bff3674cabcdfea38e39d0d8eafb4eb40cdbe219cee86d",
     "src/gestaltdb/introspection.py": "ccf27b150f5d5fdf1e0f35d0b4bad5df184842399509e10070e8bd1a86a47f24",
     "src/gestaltdb/rules_engine.py": "c461f3e2a315c2713db91740dca4f1849444a19b4a4b6dfb2bcbc35db8d62921",
-    "src/gestaltdb/temporal_engine.py": "e2f7fdbc0038129fcae7cfb38737c77db0aea52a2ed249e94174c5d9cd674d19"
+    "src/gestaltdb/temporal_engine.py": "a9509ca9d9e0855170f0a858c288baa0215c6890a03a4470f1a091898a41c1f7"
   },
   "methods": [
     {

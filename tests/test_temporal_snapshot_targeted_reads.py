@@ -359,3 +359,42 @@ def test_snapshot_mutation_isolation_descriptor_bounds_and_full_scan_parity(grap
         assert [v.version_id for v in view.iter_edge_versions()] == [
             edge_commit.versions[0].version_id
         ]
+
+
+def test_fast_payload_clone_preserves_detachment_cycles_and_subclasses():
+    from gestaltdb._graph.temporal_snapshot_reads import clone_edge_payload, clone_node_payload
+
+    nested = {"list": [1, {"k": (2, [3])}], "bytes": b"abc", "none": None}
+    node = Node("n1", nested, labels=["A", "B"])
+    cloned_node = clone_node_payload(node)
+    assert cloned_node is not node
+    assert cloned_node.get_id == "n1"
+    assert cloned_node.labels == ("A", "B")
+    cloned_node.properties["list"][1]["k"][1].append(99)  # type: ignore[index]
+    assert node.properties["list"][1]["k"][1] == [3]  # type: ignore[index]
+
+    # Cyclic container falls back cleanly via depth guard to copy.deepcopy.
+    cyclic: list[object] = []
+    cyclic.append(cyclic)
+    cyclic_node = Node("cyc", {"self": cyclic})
+    cloned_cyclic = clone_node_payload(cyclic_node)
+    assert cloned_cyclic.properties["self"] is not cyclic
+    assert cloned_cyclic.properties["self"][0] is cloned_cyclic.properties["self"]  # type: ignore[index]
+
+    # Edge with embedded Node endpoint and subclass fallback.
+    edge = Edge("e1", node, "n2", {"type": "T", "tags": ["x"]})
+    cloned_edge = clone_edge_payload(edge)
+    assert cloned_edge is not edge
+    assert cloned_edge.source is not node and isinstance(cloned_edge.source, Node)
+    cloned_edge.properties["tags"].append("y")  # type: ignore[union-attr]
+    assert edge.properties["tags"] == ["x"]
+
+    class CustomNode(Node):
+        pass
+
+    sub = CustomNode("sub", {"v": [1]})
+    cloned_sub = clone_node_payload(sub)
+    assert type(cloned_sub) is CustomNode
+    assert cloned_sub is not sub
+    cloned_sub.properties["v"].append(2)  # type: ignore[union-attr]
+    assert sub.properties["v"] == [1]

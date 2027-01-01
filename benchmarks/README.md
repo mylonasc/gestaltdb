@@ -328,9 +328,18 @@ reads, commit-cache lookups, and envelope decodes. It excludes opening the
 backend snapshot itself and any queries run in the yielded view.
 
 Eligible LMDB/JSON views reuse bounded validation evidence, not decoded history
-or a visibility decision. They still read and verify unchanged bytes on every
-open. First opens, wide selected commits, and history outside the memo's bounds
-can still incur full decoding. The prefix walk remains linear in stored bytes.
+or a visibility decision. When a fresh `LMDBReadSnapshotStore` from the same
+owning `LMDBStore` shares the exact LMDB MVCC transaction sequence (`txn.id()`)
+of a previously verified snapshot, LMDB guarantees identical underlying B-tree
+bytes, so verified prefix commits skip re-reading and re-hashing unchanged
+envelopes. Any LMDB write strictly advances `txn.id()`, restoring full byte
+re-verification on the next open; invalidating the commit cache also clears the
+verified sequence. Local 7-repeat LMDB benchmark at 128 commits × 16 versions
+(latest mode): repeated fresh opens dropped from `3.36 → 0.82 ms`, prefix
+`envelope_reads` from `2,019 → 1`, `descriptor_reads` from `129 → 1`, and
+`marker_reads` from `130 → 2`, staying flat across widths `1 / 8 / 16`
+(`0.79 / 0.73 / 0.82 ms`). First opens, post-write opens, wide selected commits,
+and history outside the memo's bounds still verify stored bytes.
 
 ### Commit metadata after a same-scope history lookup (#616)
 

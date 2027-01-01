@@ -22,6 +22,7 @@ Trust boundary:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -30,15 +31,23 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from sys import getsizeof
 from threading import Lock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
-from ..temporal import TemporalInstant
+from ..temporal import (
+    TemporalDate,
+    TemporalDuration,
+    TemporalInstant,
+    TemporalLocalDateTime,
+    TemporalLocalTime,
+    TemporalTime,
+)
 from ..versioning import (
     TemporalCorruptionError,
     TemporalVersion,
     immutable_metadata,
     normalize_version_id,
 )
+from .entities import Edge, Node
 from .temporal_keys import (
     decode_temporal_locator,
     temporal_commit_key,
@@ -385,7 +394,8 @@ def resolve_snapshot_metadata(
     ):
         marker = hashlib.sha256(entry.descriptor).digest()
         reader.view_prefix_verification.remember(
-            commit_id, marker, entry.envelope_digests, has_supersession=has_sup_full
+            commit_id, marker, entry.envelope_digests, has_supersession=has_sup_full,
+            store=reader.store,
         )
     cache.mark_verified(commit_id, has_supersession=has_sup_full)
     return commit.metadata
@@ -446,3 +456,89 @@ def resolve_locators_batch_for_reader(
         for locator, ordinal in items:
             resolved[locator] = versions[ordinal]
     return resolved
+
+
+_IMMUTABLE_PROPERTY_TYPES: frozenset[type[object]] = frozenset((
+    type(None),
+    bool,
+    int,
+    float,
+    str,
+    bytes,
+    TemporalInstant,
+    TemporalDate,
+    TemporalTime,
+    TemporalLocalTime,
+    TemporalLocalDateTime,
+    TemporalDuration,
+))
+
+
+class _DeepCopyFallback(Exception):
+    """Raised when a property graph exceeds fast-clone depth (e.g., cycles)."""
+
+
+def _clone_property_value(value: object, depth: int = 0) -> object:
+    value_type = type(value)
+    if value_type in _IMMUTABLE_PROPERTY_TYPES:
+        return value
+    if depth >= 32:
+        raise _DeepCopyFallback
+    next_depth = depth + 1
+    if value_type is list:
+        return [_clone_property_value(item, next_depth) for item in cast(list[object], value)]
+    if value_type is dict:
+        return {
+            key if type(key) is str else _clone_property_value(key, next_depth): _clone_property_value(
+                val, next_depth
+            )
+            for key, val in cast(dict[object, object], value).items()
+        }
+    if value_type is tuple:
+        return tuple(_clone_property_value(item, next_depth) for item in cast(tuple[object, ...], value))
+    return copy.deepcopy(value)
+
+
+def clone_node_payload(node: Node) -> Node:
+    """Fast detached clone of a standard ``Node``, falling back to ``deepcopy``."""
+    if type(node) is not Node or len(node.__dict__) != 3:
+        return copy.deepcopy(node)
+    try:
+        cloned = Node.__new__(Node)
+        cloned._id = node._id
+        cloned.labels = node.labels
+        cloned.properties = {
+            key if type(key) is str else cast(str, _clone_property_value(key)): _clone_property_value(val)
+            for key, val in node.properties.items()
+        }
+        return cloned
+    except _DeepCopyFallback:
+        return copy.deepcopy(node)
+
+
+def clone_edge_payload(edge: Edge) -> Edge:
+    """Fast detached clone of a standard ``Edge``, falling back to ``deepcopy``."""
+    if type(edge) is not Edge or len(edge.__dict__) != 4:
+        return copy.deepcopy(edge)
+    try:
+        cloned = Edge.__new__(Edge)
+        cloned._id = edge._id
+        src = edge.source
+        cloned.source = (
+            src
+            if src is None or type(src) is str
+            else (clone_node_payload(src) if type(src) is Node else copy.deepcopy(src))
+        )
+        tgt = edge.target
+        cloned.target = (
+            tgt
+            if tgt is None or type(tgt) is str
+            else (clone_node_payload(tgt) if type(tgt) is Node else copy.deepcopy(tgt))
+        )
+        cloned.properties = {
+            key if type(key) is str else cast(str, _clone_property_value(key)): _clone_property_value(val)
+            for key, val in edge.properties.items()
+        }
+        return cloned
+    except _DeepCopyFallback:
+        return copy.deepcopy(edge)

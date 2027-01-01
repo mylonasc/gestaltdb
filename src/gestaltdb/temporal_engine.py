@@ -97,7 +97,7 @@ class TemporalEngine:
         self._admission_catalog: AdmissionCatalogMemo | None = None
         # Only the concrete LMDB + built-in JSON path shares semantic checks
         # across snapshots. Custom/stateful decoders and other stores don't.
-        self._view_prefix_owner = ViewPrefixVerification() if (
+        self._view_prefix_owner = ViewPrefixVerification(store) if (
             type(store) is LMDBStore and uses_stock_json(entity_serializer)
         ) else None
         self._view_prefix_verification: ViewPrefixVerification | None = None
