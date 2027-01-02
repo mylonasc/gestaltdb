@@ -226,7 +226,17 @@ def test_linked_metadata_groups_target_verification_by_commit(graph, decodes, mo
         assert tx.temporal.get_temporal_commit_metadata(2) == {"audit": "correction"}
     assert decodes.count(1) == 2
     assert decodes.count(2) == 2
-    assert len(reads) == len(set(reads)) == 64
+    if type(graph.store).__name__ == "PyRexStore":
+        assert len(reads) == len(set(reads)) == 64
+    else:
+        # Clean LMDB commit already MVCC-verified commit 1, so only the 2 targeted records read.
+        assert len(reads) == len(set(reads)) == 2
+        # After an external/raw write advances MVCC sequence, all 64 sibling records are re-verified once.
+        reads.clear()
+        graph.store.put_metadata(b"external:probe", b"1")
+        with graph.transaction() as tx:
+            assert tx.temporal.get_temporal_commit_metadata(2) == {"audit": "correction"}
+        assert len(reads) == len(set(reads)) == 64
 
 
 @pytest.mark.parametrize("fault", ["wrong-ordinal", "duplicate-locator", "unrelated-envelope"])

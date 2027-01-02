@@ -350,12 +350,20 @@ def test_history_and_metadata_share_one_decoded_commit(tmp_path, monkeypatch, pi
 
             first, second = (read_metadata, read_history) if metadata_first else (read_history, read_metadata)
             first()
-            assert len(calls) == 64
             cache = scoped.temporal._commit_cache
-            occupancy = cache.serialized_bytes
-            second()
-            assert len(calls) == 64
-            assert len(cache) == 1 and cache.serialized_bytes == occupancy > 0
+            if metadata_first:
+                assert len(calls) == 64
+                occupancy = cache.serialized_bytes
+                second()
+                assert len(calls) == 64
+                assert len(cache) == 1 and cache.serialized_bytes == occupancy > 0
+            else:
+                # Targeted MVCC-verified history read decodes only 1 version without filling commit_cache.
+                assert len(calls) == 1
+                assert len(cache) == 0
+                second()
+                assert len(calls) == 65
+                assert len(cache) == 1 and cache.serialized_bytes > 0
 
 
 @pytest.mark.parametrize("pinned", [True, False], ids=["snapshot", "writer"])

@@ -109,6 +109,8 @@ class TemporalReader:
         return (
             cache is not None
             and cache.store is self.store
+            and not getattr(self.store, "_untrusted_temporal_write", False)
+            and (self.version_coverage is None or self.version_coverage.is_clean())
             and uses_stock_json(self.entity_serializer)
         )
 
@@ -129,7 +131,7 @@ class TemporalReader:
             except BaseException:
                 self.commit_cache.clear()
                 if self.snapshot_descriptors is not None:
-                    self.snapshot_descriptors.clear()
+                    self.snapshot_descriptors.clear(clear_shared=True)
                 verification.clear_verified_sequence()
                 raise
             if warm is not None:
@@ -300,7 +302,7 @@ class TemporalReader:
             # not leave reusable admission behind in this scope.
             self.commit_cache.clear()
             if self.snapshot_descriptors is not None:
-                self.snapshot_descriptors.clear()
+                self.snapshot_descriptors.clear(clear_shared=True)
             raise
 
     def get_commit_metadata(self, commit_id: int) -> Mapping[str, object] | None:
@@ -360,22 +362,26 @@ class TemporalReader:
                 self._verify_supersession(cached.commit)
             return cached.commit
         parsed = parse_commit_descriptor(commit_id, descriptor_payload)
-        versions: list[TemporalVersion] = []
+        envelopes: list[bytes] = []
         sizes: list[int] = []
         digests: list[bytes] = []
-        for ordinal, version_id in enumerate(parsed.version_ids):
+        for ordinal in range(len(parsed.version_ids)):
             expected_digest = parsed.digest_at(ordinal)
             envelope = self.store.get_metadata(temporal_record_key(commit_id, ordinal))
             if envelope is None or hashlib.sha256(envelope).digest() != expected_digest:
                 raise TemporalCorruptionError("temporal commit record is missing or corrupt")
+            envelopes.append(envelope)
             sizes.append(len(envelope))
             digests.append(expected_digest)
+        versions: list[TemporalVersion] = []
+        for ordinal, (version_id, envelope) in enumerate(zip(parsed.version_ids, envelopes)):
             version = self.decode_version(envelope)
             if version.version_id != version_id or version.commit_id != commit_id or version.commit_ordinal != ordinal:
                 raise TemporalCorruptionError("temporal commit record does not match its descriptor")
             if version.system_time != parsed.system_time:
                 raise TemporalCorruptionError("temporal version system time does not match its commit")
             versions.append(version)
+        assert parsed.metadata is not None
         commit = TemporalCommit(commit_id, parsed.system_time, parsed.metadata, tuple(versions))
         if _validate_supersession:
             self._verify_supersession(commit)

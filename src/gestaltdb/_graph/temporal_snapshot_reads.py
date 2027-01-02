@@ -1,54 +1,50 @@
 """Bounded targeted decoding and validated descriptor reuse for pinned snapshots.
 
-This module implements issue #636 for immutable verifiable read snapshots
-(``LMDBReadSnapshotStore`` and transactional ``PyRexReadSnapshotStore``) using
-the stock JSON entity serializer. Untouched sibling ordinals in a commit
-are byte-authenticated (marker, descriptor schema, and every envelope SHA-256
-digest) once per commit per snapshot — either during ``open_temporal_view()``
-prefix verification or on first targeted access in that snapshot — while only
-the requested ordinal(s) are semantically decoded via ``decode_version()``.
+This module implements issues #636 and #641 for immutable verifiable read
+snapshots (``LMDBReadSnapshotStore`` and transactional
+``PyRexReadSnapshotStore``) and clean MVCC-bound ``LMDBTransactionStore``
+scopes using the stock JSON entity serializer. Untouched sibling ordinals in a
+commit are byte-authenticated (marker, descriptor schema, and every envelope
+SHA-256 digest) once per commit per MVCC sequence — either during
+``open_temporal_view()`` prefix verification, during authorized LMDB commits,
+or on first targeted access — while only the requested ordinal(s) are
+semantically decoded via ``decode_version()``.
 
 Trust boundary:
 - Full ``get_commit_cached()`` validates every sibling semantically on first
   decode.
-- Snapshot targeted decode validates marker, descriptor schema, and SHA-256
-  existence/integrity of all siblings once per snapshot, then semantically
+- Targeted decode validates marker, descriptor schema, and SHA-256
+  existence/integrity of all siblings once per MVCC sequence, then semantically
   decodes and checks identity/time only for the requested ordinal(s).
 - Metadata-only reads skip full-commit decoding only when prior full semantic
   validation of the exact commit marker proved the commit has no supersession
   links; commits with supersession links (or unknown supersession state on a
   cold handle) fall back to full supersession validation.
+- Write transactions never publish into handle-shared MVCC caches before
+  commit succeeds, and any untrusted temporal write disables this path
+  immediately and clears shared caches.
 - Custom or monkeypatched serializers bypass this path entirely.
 """
 
 from __future__ import annotations
 
-import copy
 import hashlib
-import json
-import re
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
 from sys import getsizeof
 from threading import Lock
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypeVar
 
-from ..temporal import (
-    TemporalDate,
-    TemporalDuration,
-    TemporalInstant,
-    TemporalLocalDateTime,
-    TemporalLocalTime,
-    TemporalTime,
+from ..kvstores import LMDBReadSnapshotStore, LMDBTransactionStore, PyRexReadSnapshotStore
+from ..versioning import TemporalCorruptionError, TemporalVersion
+from .temporal_descriptor import (
+    ParsedCommitDescriptor,
+    StagedVerifiedCommit,
+    clone_edge_payload,
+    clone_node_payload,
+    parse_commit_descriptor,
+    parse_commit_metadata_only,
 )
-from ..versioning import (
-    TemporalCorruptionError,
-    TemporalVersion,
-    immutable_metadata,
-    normalize_version_id,
-)
-from .entities import Edge, Node
 from .temporal_keys import (
     decode_temporal_locator,
     temporal_commit_key,
@@ -57,130 +53,341 @@ from .temporal_keys import (
 )
 
 if TYPE_CHECKING:
-    from ..kvstores import KVStore
+    from ..kvstores import KVStore, LMDBStore, PyRexStore
     from .temporal_reads import TemporalReader
     from .temporal_view_verification import ViewPrefixVerification
 
+__all__ = [
+    "MVCCSnapshotCache",
+    "ParsedCommitDescriptor",
+    "SnapshotDescriptorCache",
+    "StagedVerifiedCommit",
+    "clone_edge_payload",
+    "clone_node_payload",
+    "parse_commit_descriptor",
+    "parse_commit_metadata_only",
+    "resolve_commit_ordinals_for_reader",
+    "resolve_horizon_system_time_us",
+    "resolve_locators_batch_for_reader",
+    "resolve_snapshot_metadata",
+    "resolve_snapshot_ordinals",
+]
 
-_DIGEST_SIZE = 32
+
 _MAX_DESCRIPTORS = 512
 _MAX_DESCRIPTOR_BYTES = 16 * 1024 * 1024
+_MAX_METADATA_ENTRIES = 64
+_MAX_METADATA_BYTES = 64 * 1024 * 1024
+_INLINE_METADATA_THRESHOLD = 64 * 1024
 _MAX_VERIFIED_COMMITS = 8192
-_CANONICAL_UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z"
-)
-_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}\Z")
-
-
-@dataclass(frozen=True, slots=True)
-class ParsedCommitDescriptor:
-    """Validated commit descriptor with compact binary record digests."""
-
-    commit_id: int
-    system_time: TemporalInstant
-    metadata: Mapping[str, object]
-    version_ids: tuple[str, ...]
-    record_digests: bytes
-    descriptor_bytes: int
-
-    def digest_at(self, ordinal: int) -> bytes:
-        offset = ordinal * _DIGEST_SIZE
-        return self.record_digests[offset:offset + _DIGEST_SIZE]
-
-
-def parse_commit_descriptor(commit_id: int, descriptor_payload: bytes) -> ParsedCommitDescriptor:
-    """Parse and validate a raw temporal commit descriptor payload."""
-    try:
-        descriptor = json.loads(descriptor_payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise TemporalCorruptionError("invalid temporal commit descriptor") from exc
-    if not isinstance(descriptor, dict):
-        raise TemporalCorruptionError("temporal commit descriptor must be an object")
-    if descriptor.get("format_version") != 1 or descriptor.get("commit_id") != commit_id:
-        raise TemporalCorruptionError("invalid temporal commit descriptor")
-    version_ids = descriptor.get("version_ids")
-    record_digests = descriptor.get("record_digests")
-    if (
-        not isinstance(version_ids, list)
-        or not isinstance(record_digests, list)
-        or len(version_ids) != len(record_digests)
-    ):
-        raise TemporalCorruptionError("invalid temporal commit record catalog")
-    if not version_ids:
-        raise TemporalCorruptionError("temporal commit contains no versions")
-    uuid_match = _CANONICAL_UUID_RE.match
-    for value in version_ids:
-        if not isinstance(value, str):
-            raise TemporalCorruptionError("temporal commit contains an invalid version ID")
-        if uuid_match(value) is None:
-            try:
-                normalized = normalize_version_id(value)
-            except (TypeError, ValueError) as exc:
-                raise TemporalCorruptionError("temporal commit contains an invalid version ID") from exc
-            if normalized != value:
-                raise TemporalCorruptionError("temporal commit contains a non-canonical version ID")
-    if len(set(version_ids)) != len(version_ids):
-        raise TemporalCorruptionError("temporal commit contains duplicate version IDs")
-    hex_match = _SHA256_HEX_RE.match
-    for digest in record_digests:
-        if not isinstance(digest, str) or hex_match(digest) is None:
-            raise TemporalCorruptionError("temporal commit contains an invalid record digest")
-    try:
-        system_time_us = descriptor["system_time_us"]
-        descriptor_metadata = descriptor.get("metadata", {})
-        if isinstance(system_time_us, bool) or not isinstance(system_time_us, int):
-            raise TypeError
-        if not isinstance(descriptor_metadata, dict):
-            raise TypeError
-        system_time = TemporalInstant(system_time_us)
-        metadata = immutable_metadata(descriptor_metadata)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise TemporalCorruptionError("invalid temporal commit metadata") from exc
-    packed_digests = bytes.fromhex("".join(record_digests))
-    return ParsedCommitDescriptor(
-        commit_id=commit_id,
-        system_time=system_time,
-        metadata=metadata,
-        version_ids=tuple(version_ids),
-        record_digests=packed_digests,
-        descriptor_bytes=len(descriptor_payload),
-    )
 
 
 def _estimate_descriptor_size(desc: ParsedCommitDescriptor) -> int:
-    # Conservative retained-object size estimate (matches temporal_admission accounting).
     return (
         getsizeof(desc)
         + getsizeof(desc.version_ids)
         + sum(map(getsizeof, desc.version_ids))
         + getsizeof(desc.record_digests)
-        + desc.descriptor_bytes
     )
 
 
-class SnapshotDescriptorCache:
-    """Scope-local bounded descriptor cache for one immutable read snapshot.
+_V = TypeVar("_V")
 
-    Never shared across snapshots or live handles. Cleared on snapshot exit and
-    on any authentication or backend error.
+
+def _admit_lru(
+    cache: OrderedDict[int, tuple[_V, int]],
+    retained: int,
+    key: int,
+    value: _V,
+    size: int,
+    max_entries: int,
+    max_bytes: int,
+) -> int:
+    old = cache.pop(key, None)
+    if old is not None:
+        retained -= old[1]
+    if size > max_bytes or max_entries < 1:
+        return retained
+    while cache and (len(cache) >= max_entries or retained + size > max_bytes):
+        _, (_, evicted) = cache.popitem(last=False)
+        retained -= evicted
+    cache[key] = value, size
+    return retained + size
+
+
+class MVCCSnapshotCache:
+    """Handle-owned bounded cache pinned to one exact immutable MVCC sequence.
+
+    Reuses compact validated descriptors, deeply-immutable commit metadata, and
+    commit verification flags across repeated read snapshots and clean LMDB
+    transactions that observe the exact same verifiable MVCC sequence. Any
+    external or untrusted write advances the sequence, immediately preventing
+    reuse; any authentication/backend error clears it.
     """
 
-    def __init__(self, store: KVStore) -> None:
-        self.store = store
+    def __init__(self, parent: LMDBStore | PyRexStore) -> None:
+        self._parent = parent
+        self._sequence: int | None = None
         self._descriptors: OrderedDict[int, tuple[ParsedCommitDescriptor, int]] = OrderedDict()
+        self._metadata: OrderedDict[int, tuple[Mapping[str, object], int]] = OrderedDict()
         self._verified: dict[int, tuple[bool | None, int | None]] = {}
-        self.retained_bytes = 0
+        self._descriptor_bytes = 0
+        self._metadata_bytes = 0
         self._lock = Lock()
 
     def clear(self) -> None:
         with self._lock:
+            self._sequence = None
             self._descriptors.clear()
+            self._metadata.clear()
             self._verified.clear()
+            self._descriptor_bytes = 0
+            self._metadata_bytes = 0
+
+    def _store_sequence(self, store: KVStore) -> int | None:
+        if (
+            (type(store) is LMDBReadSnapshotStore or type(store) is PyRexReadSnapshotStore)
+            and store.parent is self._parent
+        ):
+            identity = store.snapshot_identity
+            if identity.verifiable and identity.sequence is not None:
+                return identity.sequence
+        elif (
+            type(store) is LMDBTransactionStore
+            and store.parent is self._parent
+            and store._base_sequence is not None
+            and not store._untrusted_temporal_write
+        ):
+            return store._base_sequence
+        return None
+
+    def _align_sequence_locked(self, seq: int) -> bool:
+        if self._sequence == seq:
+            return True
+        if self._sequence is None or seq > self._sequence:
+            self._sequence = seq
+            self._descriptors.clear()
+            self._metadata.clear()
+            self._verified.clear()
+            self._descriptor_bytes = 0
+            self._metadata_bytes = 0
+            return True
+        return False
+
+    def _admit_descriptor_locked(self, desc: ParsedCommitDescriptor) -> None:
+        compact = desc.compact()
+        self._descriptor_bytes = _admit_lru(
+            self._descriptors, self._descriptor_bytes, compact.commit_id, compact,
+            _estimate_descriptor_size(compact), _MAX_DESCRIPTORS, _MAX_DESCRIPTOR_BYTES,
+        )
+
+    def _admit_metadata_locked(
+        self, commit_id: int, metadata: Mapping[str, object], raw_bytes: int
+    ) -> None:
+        self._metadata_bytes = _admit_lru(
+            self._metadata, self._metadata_bytes, commit_id, metadata,
+            raw_bytes, _MAX_METADATA_ENTRIES, _MAX_METADATA_BYTES,
+        )
+
+    def _mark_verified_locked(
+        self,
+        commit_id: int,
+        *,
+        has_supersession: bool | None,
+        system_time_us: int | None = None,
+    ) -> None:
+        existing = self._verified.get(commit_id)
+        if existing is not None:
+            cur_sup, cur_time = existing
+            new_sup = has_supersession if cur_sup is None and has_supersession is not None else cur_sup
+            new_time = system_time_us if cur_time is None and system_time_us is not None else cur_time
+            if new_sup != cur_sup or new_time != cur_time:
+                self._verified[commit_id] = (new_sup, new_time)
+            return
+        if len(self._verified) < _MAX_VERIFIED_COMMITS:
+            self._verified[commit_id] = (has_supersession, system_time_us)
+
+    def lookup_descriptor(self, store: KVStore, commit_id: int) -> ParsedCommitDescriptor | None:
+        seq = self._store_sequence(store)
+        if seq is None or _MAX_DESCRIPTORS < 1:
+            return None
+        with self._lock:
+            if self._sequence != seq:
+                return None
+            entry = self._descriptors.get(commit_id)
+            if entry is None or entry[1] > _MAX_DESCRIPTOR_BYTES:
+                return None
+            self._descriptors.move_to_end(commit_id)
+            return entry[0]
+
+    def admit_descriptor(self, store: KVStore, desc: ParsedCommitDescriptor) -> None:
+        seq = self._store_sequence(store)
+        if seq is None or _MAX_DESCRIPTORS < 1:
+            return
+        with self._lock:
+            if not self._align_sequence_locked(seq):
+                return
+            self._admit_descriptor_locked(desc)
+
+    def lookup_metadata(self, store: KVStore, commit_id: int) -> Mapping[str, object] | None:
+        seq = self._store_sequence(store)
+        if seq is None or _MAX_METADATA_ENTRIES < 1:
+            return None
+        with self._lock:
+            if self._sequence != seq:
+                return None
+            entry = self._metadata.get(commit_id)
+            if entry is None or entry[1] > _MAX_METADATA_BYTES:
+                return None
+            self._metadata.move_to_end(commit_id)
+            return entry[0]
+
+    def admit_metadata(
+        self, store: KVStore, commit_id: int, metadata: Mapping[str, object], raw_bytes: int
+    ) -> None:
+        seq = self._store_sequence(store)
+        if seq is None or _MAX_METADATA_ENTRIES < 1 or raw_bytes > _MAX_METADATA_BYTES:
+            return
+        with self._lock:
+            if not self._align_sequence_locked(seq):
+                return
+            self._admit_metadata_locked(commit_id, metadata, raw_bytes)
+
+    def verified_entry(self, store: KVStore, commit_id: int) -> tuple[bool | None, int | None] | None:
+        seq = self._store_sequence(store)
+        if seq is None:
+            return None
+        with self._lock:
+            if self._sequence != seq:
+                return None
+            return self._verified.get(commit_id)
+
+    def mark_verified(
+        self,
+        store: KVStore,
+        commit_id: int,
+        *,
+        has_supersession: bool | None,
+        system_time_us: int | None = None,
+    ) -> None:
+        seq = self._store_sequence(store)
+        if seq is None:
+            return
+        with self._lock:
+            if not self._align_sequence_locked(seq):
+                return
+            self._mark_verified_locked(
+                commit_id, has_supersession=has_supersession, system_time_us=system_time_us
+            )
+
+    def advance_after_commit(
+        self,
+        base_sequence: int,
+        commit_sequence: int,
+        staged: Sequence[StagedVerifiedCommit],
+        *,
+        local_descriptors: Sequence[ParsedCommitDescriptor] = (),
+        local_metadata: Sequence[tuple[int, Mapping[str, object], int]] = (),
+        local_verified: Sequence[tuple[int, bool | None, int | None]] = (),
+    ) -> None:
+        """Advance MVCC-pinned descriptors/metadata across an authorized LMDB commit."""
+        with self._lock:
+            if self._sequence == base_sequence:
+                self._sequence = commit_sequence
+            else:
+                self._sequence = commit_sequence
+                self._descriptors.clear()
+                self._metadata.clear()
+                self._verified.clear()
+                self._descriptor_bytes = 0
+                self._metadata_bytes = 0
+            for cid, has_sup, sys_time in local_verified:
+                self._mark_verified_locked(
+                    cid, has_supersession=has_sup, system_time_us=sys_time
+                )
+            for desc in local_descriptors:
+                self._admit_descriptor_locked(desc)
+            for cid, meta, raw_bytes in local_metadata:
+                self._admit_metadata_locked(cid, meta, raw_bytes)
+            for item in staged:
+                self._mark_verified_locked(
+                    item.commit_id,
+                    has_supersession=item.has_supersession,
+                    system_time_us=item.system_time_us,
+                )
+                self._admit_descriptor_locked(item.descriptor)
+                self._admit_metadata_locked(
+                    item.commit_id, item.metadata, item.descriptor_bytes
+                )
+
+
+class SnapshotDescriptorCache:
+    """Scope-local bounded descriptor cache for one snapshot or LMDB transaction.
+
+    Cleared on scope exit and on any authentication or backend error. May read
+    through a handle-owned ``MVCCSnapshotCache`` strictly at the exact same
+    verifiable MVCC sequence; write transactions keep newly verified entries
+    local until commit succeeds.
+    """
+
+    def __init__(
+        self,
+        store: KVStore,
+        *,
+        shared: MVCCSnapshotCache | None = None,
+        allow_shared_write: bool = True,
+    ) -> None:
+        self.store = store
+        self._shared = shared
+        self._allow_shared_write = allow_shared_write
+        self._descriptors: OrderedDict[int, tuple[ParsedCommitDescriptor, int]] = OrderedDict()
+        self._metadata: OrderedDict[int, tuple[Mapping[str, object], int]] = OrderedDict()
+        self._verified: dict[int, tuple[bool | None, int | None]] = {}
+        self._staged_commits: list[StagedVerifiedCommit] = []
+        self.retained_bytes = 0
+        self.retained_metadata_bytes = 0
+        self._lock = Lock()
+
+    def clear(self, *, clear_shared: bool = False) -> None:
+        with self._lock:
+            self._descriptors.clear()
+            self._metadata.clear()
+            self._verified.clear()
+            self._staged_commits.clear()
             self.retained_bytes = 0
+            self.retained_metadata_bytes = 0
+        if clear_shared and self._shared is not None:
+            self._shared.clear()
 
     def __len__(self) -> int:
         with self._lock:
             return len(self._descriptors)
+
+    def stage_commit(self, item: StagedVerifiedCommit) -> None:
+        """Record an authenticated newly-published commit locally until commit succeeds."""
+        with self._lock:
+            self._staged_commits.append(item)
+            if len(self._verified) < _MAX_VERIFIED_COMMITS or item.commit_id in self._verified:
+                self._verified[item.commit_id] = (item.has_supersession, item.system_time_us)
+        self._admit_descriptor_local(item.descriptor)
+        self._admit_metadata_local(item.commit_id, item.metadata, item.descriptor_bytes)
+
+    def drain_for_commit(
+        self,
+    ) -> tuple[
+        tuple[StagedVerifiedCommit, ...],
+        tuple[ParsedCommitDescriptor, ...],
+        tuple[tuple[int, Mapping[str, object], int], ...],
+        tuple[tuple[int, bool | None, int | None], ...],
+    ]:
+        """Return staged commits and locally verified entries to publish on commit."""
+        with self._lock:
+            staged = tuple(self._staged_commits)
+            self._staged_commits.clear()
+            descriptors = tuple(desc for desc, _ in self._descriptors.values())
+            metadata = tuple((cid, meta, sz) for cid, (meta, sz) in self._metadata.items())
+            verified = tuple((cid, sup, ts) for cid, (sup, ts) in self._verified.items())
+            return staged, descriptors, metadata, verified
 
     def mark_verified(
         self,
@@ -198,23 +405,40 @@ class SnapshotDescriptorCache:
                 new_time = system_time_us if cur_time is None and system_time_us is not None else cur_time
                 if new_sup != cur_sup or new_time != cur_time:
                     self._verified[commit_id] = (new_sup, new_time)
-                return
-            if len(self._verified) < _MAX_VERIFIED_COMMITS:
+            elif len(self._verified) < _MAX_VERIFIED_COMMITS:
                 self._verified[commit_id] = (has_supersession, system_time_us)
+        if self._shared is not None and self._allow_shared_write:
+            self._shared.mark_verified(
+                self.store,
+                commit_id,
+                has_supersession=has_supersession,
+                system_time_us=system_time_us,
+            )
 
-    def is_verified(self, commit_id: int) -> bool:
-        with self._lock:
-            return commit_id in self._verified
-
-    def has_supersession(self, commit_id: int) -> bool | None:
+    def _verified_entry(self, commit_id: int) -> tuple[bool | None, int | None] | None:
         with self._lock:
             entry = self._verified.get(commit_id)
-            return None if entry is None else entry[0]
+        if entry is not None:
+            return entry
+        if self._shared is not None:
+            shared_entry = self._shared.verified_entry(self.store, commit_id)
+            if shared_entry is not None:
+                with self._lock:
+                    if commit_id not in self._verified and len(self._verified) < _MAX_VERIFIED_COMMITS:
+                        self._verified[commit_id] = shared_entry
+                return shared_entry
+        return None
+
+    def is_verified(self, commit_id: int) -> bool:
+        return self._verified_entry(commit_id) is not None
+
+    def has_supersession(self, commit_id: int) -> bool | None:
+        entry = self._verified_entry(commit_id)
+        return None if entry is None else entry[0]
 
     def verified_system_time_us(self, commit_id: int) -> int | None:
         """Return ``system_time_us`` only if verified on ``self.store`` with no supersession."""
-        with self._lock:
-            entry = self._verified.get(commit_id)
+        entry = self._verified_entry(commit_id)
         if entry is None:
             return None
         has_sup, system_time_us = entry
@@ -225,27 +449,56 @@ class SnapshotDescriptorCache:
     def _lookup_descriptor(self, commit_id: int) -> ParsedCommitDescriptor | None:
         with self._lock:
             entry = self._descriptors.get(commit_id)
-            if entry is None:
-                return None
-            self._descriptors.move_to_end(commit_id)
-            return entry[0]
+            if entry is not None:
+                self._descriptors.move_to_end(commit_id)
+                return entry[0]
+        if self._shared is not None:
+            shared_desc = self._shared.lookup_descriptor(self.store, commit_id)
+            if shared_desc is not None:
+                self._admit_descriptor_local(shared_desc)
+                return shared_desc
+        return None
+
+    def _admit_descriptor_local(self, desc: ParsedCommitDescriptor) -> None:
+        compact = desc.compact()
+        size = _estimate_descriptor_size(compact)
+        with self._lock:
+            self.retained_bytes = _admit_lru(
+                self._descriptors, self.retained_bytes, compact.commit_id, compact,
+                size, _MAX_DESCRIPTORS, _MAX_DESCRIPTOR_BYTES,
+            )
 
     def _admit_descriptor(self, desc: ParsedCommitDescriptor) -> None:
-        size = _estimate_descriptor_size(desc)
+        compact = desc.compact()
+        self._admit_descriptor_local(compact)
+        if self._shared is not None and self._allow_shared_write:
+            self._shared.admit_descriptor(self.store, compact)
+
+    def lookup_metadata(self, commit_id: int) -> Mapping[str, object] | None:
         with self._lock:
-            old = self._descriptors.pop(desc.commit_id, None)
-            if old is not None:
-                self.retained_bytes -= old[1]
-            if size > _MAX_DESCRIPTOR_BYTES or _MAX_DESCRIPTORS < 1:
-                return
-            while self._descriptors and (
-                len(self._descriptors) >= _MAX_DESCRIPTORS
-                or self.retained_bytes + size > _MAX_DESCRIPTOR_BYTES
-            ):
-                _, (_, evicted_size) = self._descriptors.popitem(last=False)
-                self.retained_bytes -= evicted_size
-            self._descriptors[desc.commit_id] = desc, size
-            self.retained_bytes += size
+            entry = self._metadata.get(commit_id)
+            if entry is not None:
+                self._metadata.move_to_end(commit_id)
+                return entry[0]
+        if self._shared is not None:
+            shared_meta = self._shared.lookup_metadata(self.store, commit_id)
+            if shared_meta is not None:
+                return shared_meta
+        return None
+
+    def _admit_metadata_local(
+        self, commit_id: int, metadata: Mapping[str, object], raw_bytes: int
+    ) -> None:
+        with self._lock:
+            self.retained_metadata_bytes = _admit_lru(
+                self._metadata, self.retained_metadata_bytes, commit_id, metadata,
+                raw_bytes, _MAX_METADATA_ENTRIES, _MAX_METADATA_BYTES,
+            )
+
+    def admit_metadata(self, commit_id: int, metadata: Mapping[str, object], raw_bytes: int) -> None:
+        self._admit_metadata_local(commit_id, metadata, raw_bytes)
+        if self._shared is not None and self._allow_shared_write:
+            self._shared.admit_metadata(self.store, commit_id, metadata, raw_bytes)
 
     def load_descriptor_and_envelopes(
         self,
@@ -254,6 +507,7 @@ class SnapshotDescriptorCache:
         *,
         ordinals: Sequence[int] = (),
         view_prefix_verification: ViewPrefixVerification | None = None,
+        need_metadata: bool = False,
     ) -> tuple[ParsedCommitDescriptor, dict[int, bytes]] | None:
         """Authenticate ``commit_id`` on ``self.store`` and fetch selected envelopes."""
         if store is not self.store:
@@ -270,9 +524,12 @@ class SnapshotDescriptorCache:
             descriptor_payload = store.get_metadata(temporal_commit_key(commit_id))
             if descriptor_payload is None or hashlib.sha256(descriptor_payload).digest() != marker:
                 raise TemporalCorruptionError("temporal commit marker does not match its descriptor")
-            desc = parse_commit_descriptor(commit_id, descriptor_payload)
+            include_meta = need_metadata or len(descriptor_payload) <= _INLINE_METADATA_THRESHOLD
+            parsed = parse_commit_descriptor(
+                commit_id, descriptor_payload, include_metadata=include_meta
+            )
             if not already_verified:
-                _verify_all_siblings(store, commit_id, desc, wanted, selected)
+                _verify_all_siblings(store, commit_id, parsed, wanted, selected)
                 known_sup = (
                     None
                     if view_prefix_verification is None
@@ -281,10 +538,13 @@ class SnapshotDescriptorCache:
                 self.mark_verified(
                     commit_id,
                     has_supersession=known_sup,
-                    system_time_us=desc.system_time.epoch_microseconds,
+                    system_time_us=parsed.system_time.epoch_microseconds,
                 )
                 already_verified = True
-            self._admit_descriptor(desc)
+            self._admit_descriptor(parsed)
+            if parsed.metadata is not None:
+                self.admit_metadata(commit_id, parsed.metadata, len(descriptor_payload))
+            desc = parsed
         elif not already_verified:
             _verify_all_siblings(store, commit_id, desc, wanted, selected)
             self.mark_verified(
@@ -305,8 +565,36 @@ class SnapshotDescriptorCache:
             selected[ordinal] = envelope
         return desc, selected
 
-
-_MISSING_FLAG = object()
+    def load_metadata(
+        self,
+        store: KVStore,
+        commit_id: int,
+        *,
+        view_prefix_verification: ViewPrefixVerification | None = None,
+    ) -> Mapping[str, object] | None:
+        """Load deeply-immutable commit metadata for a verified assertion-only commit."""
+        if store is not self.store:
+            return None
+        cached_meta = self.lookup_metadata(commit_id)
+        if cached_meta is not None:
+            return cached_meta
+        if self.is_verified(commit_id):
+            marker = store.get_metadata(temporal_visible_key(commit_id))
+            if marker is None:
+                return None
+            descriptor_payload = store.get_metadata(temporal_commit_key(commit_id))
+            if descriptor_payload is None or hashlib.sha256(descriptor_payload).digest() != marker:
+                raise TemporalCorruptionError("temporal commit marker does not match its descriptor")
+            meta = parse_commit_metadata_only(commit_id, descriptor_payload)
+            self.admit_metadata(commit_id, meta, len(descriptor_payload))
+            return meta
+        loaded = self.load_descriptor_and_envelopes(
+            store,
+            commit_id,
+            view_prefix_verification=view_prefix_verification,
+            need_metadata=True,
+        )
+        return None if loaded is None else loaded[0].metadata
 
 
 def _verify_all_siblings(
@@ -330,7 +618,7 @@ def resolve_snapshot_ordinals(
     commit_id: int,
     ordinals: Sequence[int],
 ) -> dict[int, TemporalVersion] | None:
-    """Decode only the requested ordinals from a pinned snapshot commit."""
+    """Decode only the requested ordinals from a pinned snapshot or clean LMDB txn commit."""
     cache = reader.snapshot_descriptors
     if cache is None or cache.store is not reader.store:
         return None
@@ -361,7 +649,7 @@ def resolve_snapshot_ordinals(
         return resolved
     except BaseException:
         reader.commit_cache.clear()
-        cache.clear()
+        cache.clear(clear_shared=True)
         raise
 
 
@@ -369,7 +657,7 @@ def resolve_snapshot_metadata(
     reader: TemporalReader,
     commit_id: int,
 ) -> Mapping[str, object] | None:
-    """Resolve commit metadata on a pinned snapshot without unnecessary decoding."""
+    """Resolve commit metadata on a pinned snapshot or clean LMDB txn without full decode."""
     cache = reader.snapshot_descriptors
     if cache is None or cache.store is not reader.store:
         commit = reader.get_commit_cached(commit_id)
@@ -400,15 +688,14 @@ def resolve_snapshot_metadata(
                     _, has_sup = warm
                     cache.mark_verified(commit_id, has_supersession=has_sup)
         if has_sup is False:
-            loaded = cache.load_descriptor_and_envelopes(
+            return cache.load_metadata(
                 reader.store,
                 commit_id,
                 view_prefix_verification=reader.view_prefix_verification,
             )
-            return None if loaded is None else loaded[0].metadata
     except BaseException:
         reader.commit_cache.clear()
-        cache.clear()
+        cache.clear(clear_shared=True)
         raise
     prior = reader.commit_cache.lookup(key)
     commit = reader.get_commit_cached(commit_id)
@@ -433,6 +720,8 @@ def resolve_snapshot_metadata(
         has_supersession=has_sup_full,
         system_time_us=commit.system_time.epoch_microseconds,
     )
+    if not has_sup_full and entry is not None:
+        cache.admit_metadata(commit_id, commit.metadata, len(entry.descriptor))
     return commit.metadata
 
 
@@ -500,94 +789,7 @@ def resolve_locators_batch_for_reader(
     for commit_id, items in sorted(by_commit.items()):
         ordinals = tuple(dict.fromkeys(ordinal for _, ordinal in items))
         versions = resolve_commit_ordinals_for_reader(reader, commit_id, ordinals)
-        if versions is None:
-            continue
-        for locator, ordinal in items:
-            resolved[locator] = versions[ordinal]
+        if versions is not None:
+            for locator, ordinal in items:
+                resolved[locator] = versions[ordinal]
     return resolved
-
-
-_IMMUTABLE_PROPERTY_TYPES: frozenset[type[object]] = frozenset((
-    type(None),
-    bool,
-    int,
-    float,
-    str,
-    bytes,
-    TemporalInstant,
-    TemporalDate,
-    TemporalTime,
-    TemporalLocalTime,
-    TemporalLocalDateTime,
-    TemporalDuration,
-))
-
-
-class _DeepCopyFallback(Exception):
-    """Raised when a property graph exceeds fast-clone depth (e.g., cycles)."""
-
-
-def _clone_property_value(value: object, depth: int = 0) -> object:
-    value_type = type(value)
-    if value_type in _IMMUTABLE_PROPERTY_TYPES:
-        return value
-    if depth >= 32:
-        raise _DeepCopyFallback
-    next_depth = depth + 1
-    if value_type is list:
-        return [_clone_property_value(item, next_depth) for item in cast(list[object], value)]
-    if value_type is dict:
-        return {
-            key if type(key) is str else _clone_property_value(key, next_depth): _clone_property_value(
-                val, next_depth
-            )
-            for key, val in cast(dict[object, object], value).items()
-        }
-    if value_type is tuple:
-        return tuple(_clone_property_value(item, next_depth) for item in cast(tuple[object, ...], value))
-    return copy.deepcopy(value)
-
-
-def clone_node_payload(node: Node) -> Node:
-    """Fast detached clone of a standard ``Node``, falling back to ``deepcopy``."""
-    if type(node) is not Node or len(node.__dict__) != 3:
-        return copy.deepcopy(node)
-    try:
-        cloned = Node.__new__(Node)
-        cloned._id = node._id
-        cloned.labels = node.labels
-        cloned.properties = {
-            key if type(key) is str else cast(str, _clone_property_value(key)): _clone_property_value(val)
-            for key, val in node.properties.items()
-        }
-        return cloned
-    except _DeepCopyFallback:
-        return copy.deepcopy(node)
-
-
-def clone_edge_payload(edge: Edge) -> Edge:
-    """Fast detached clone of a standard ``Edge``, falling back to ``deepcopy``."""
-    if type(edge) is not Edge or len(edge.__dict__) != 4:
-        return copy.deepcopy(edge)
-    try:
-        cloned = Edge.__new__(Edge)
-        cloned._id = edge._id
-        src = edge.source
-        cloned.source = (
-            src
-            if src is None or type(src) is str
-            else (clone_node_payload(src) if type(src) is Node else copy.deepcopy(src))
-        )
-        tgt = edge.target
-        cloned.target = (
-            tgt
-            if tgt is None or type(tgt) is str
-            else (clone_node_payload(tgt) if type(tgt) is Node else copy.deepcopy(tgt))
-        )
-        cloned.properties = {
-            key if type(key) is str else cast(str, _clone_property_value(key)): _clone_property_value(val)
-            for key, val in edge.properties.items()
-        }
-        return cloned
-    except _DeepCopyFallback:
-        return copy.deepcopy(edge)

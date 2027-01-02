@@ -14,7 +14,11 @@ from .entities import GraphEntityDictSerializer
 from .temporal_keys import temporal_commit_key, temporal_record_key, temporal_visible_key
 
 if TYPE_CHECKING:
-    from ..kvstores import KVStore
+    from collections.abc import Sequence
+    from ..kvstores import KVStore, LMDBTransactionStore
+    from .temporal_admission import AdmissionCatalogMemo, ScopeVersionCoverage
+    from .temporal_descriptor import StagedVerifiedCommit
+    from .temporal_snapshot_reads import SnapshotDescriptorCache
 
 
 _MAX_COMMITS = 2048
@@ -105,6 +109,46 @@ class ViewPrefixVerification:
         if commit_id in self._verified_seq_commits or len(self._verified_seq_commits) < _MAX_COMMITS:
             self._verified_seq_commits[commit_id] = (marker, has_supersession, system_time_us)
 
+    def advance_after_commit(
+        self,
+        base_sequence: int,
+        commit_sequence: int,
+        staged: Sequence[StagedVerifiedCommit],
+    ) -> None:
+        """Propagate MVCC-pinned verification across an authorized LMDB commit."""
+        with self._lock:
+            if self._verified_seq == base_sequence:
+                self._verified_seq = commit_sequence
+            else:
+                self._verified_seq = commit_sequence
+                self._verified_seq_commits.clear()
+            for item in staged:
+                if (
+                    item.commit_id in self._verified_seq_commits
+                    or len(self._verified_seq_commits) < _MAX_COMMITS
+                ):
+                    self._verified_seq_commits[item.commit_id] = (
+                        item.marker,
+                        item.has_supersession,
+                        item.system_time_us,
+                    )
+                cost = (1 + len(item.envelope_digests)) * _DIGEST_SIZE
+                previous = self._commits.get(item.commit_id)
+                retained = self._digest_bytes
+                if previous is not None:
+                    retained -= len(previous.marker) + len(previous.records)
+                if (
+                    (previous is not None or len(self._commits) < _MAX_COMMITS)
+                    and retained + cost <= _MAX_DIGEST_BYTES
+                ):
+                    self._commits[item.commit_id] = _VerifiedCommit(
+                        item.marker,
+                        b"".join(item.envelope_digests),
+                        item.has_supersession,
+                        item.system_time_us,
+                    )
+                    self._digest_bytes = retained + cost
+
     def remember(
         self,
         commit_id: int,
@@ -192,3 +236,47 @@ class ViewPrefixVerification:
         """Return a verified visible marker or request ordinary validation."""
         result = self.recheck_verified(store, commit_id)
         return None if result is None else result[0]
+
+
+def finalize_lmdb_transaction_state(
+    store: LMDBTransactionStore,
+    *,
+    version_coverage: ScopeVersionCoverage | None,
+    admission_catalog: AdmissionCatalogMemo | None,
+    view_prefix_owner: ViewPrefixVerification | None,
+    snapshot_descriptors: SnapshotDescriptorCache | None,
+) -> None:
+    """Propagate or clear handle-level MVCC caches after an LMDB commit."""
+    clean = not store._untrusted_temporal_write and (
+        version_coverage is None or version_coverage.is_clean()
+    )
+    if version_coverage is not None:
+        version_coverage.finalize_commit(store._committed_sequence, admission_catalog)
+    if not clean:
+        if view_prefix_owner is not None:
+            view_prefix_owner.clear()
+        if snapshot_descriptors is not None:
+            snapshot_descriptors.clear(clear_shared=True)
+        return
+    if (
+        store._committed_sequence is None
+        or store._base_sequence is None
+        or snapshot_descriptors is None
+    ):
+        return
+    staged, local_desc, local_meta, local_ver = snapshot_descriptors.drain_for_commit()
+    if not staged and store._committed_sequence == store._base_sequence:
+        return
+    if view_prefix_owner is not None:
+        view_prefix_owner.advance_after_commit(
+            store._base_sequence, store._committed_sequence, staged
+        )
+    if snapshot_descriptors._shared is not None:
+        snapshot_descriptors._shared.advance_after_commit(
+            store._base_sequence,
+            store._committed_sequence,
+            staged,
+            local_descriptors=local_desc,
+            local_metadata=local_meta,
+            local_verified=local_ver,
+        )

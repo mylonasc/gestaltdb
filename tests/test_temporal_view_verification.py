@@ -69,6 +69,8 @@ def test_warm_fresh_view_decodes_no_unrelated_commits(graph, monkeypatch, mode):
         return version
 
     monkeypatch.setattr(TemporalReader, "decode_version", count)
+    # Start from a cold handle cache so first open validates all 64 middle versions.
+    graph.temporal.invalidate_commit_cache()
     assert _fresh(graph, **selection) == expected
     assert decoded.count(middle.commit_id) == 64
     decoded.clear()
@@ -204,11 +206,20 @@ def test_unchanged_mvcc_sequence_skips_prefix_envelope_reads_until_write(graph, 
     assert _fresh(graph) == expected
     assert record_reads == 34
 
-    # Any write advances MVCC sequence, forcing full byte recheck of the prefix on the next open.
+    # Authorized LMDB commit propagates MVCC verification (#630 post-write);
+    # PyRex-tx still rechecks bytes because writer commits lack an atomic sequence.
     _commit(graph, "appended", width=1)
     record_reads = 0
     assert _fresh(graph).commit_horizon == 4
-    assert record_reads == 35
+    if type(graph.store).__name__ == "PyRexStore":
+        assert record_reads == 35
+    else:
+        assert record_reads == 0
+        # An external/raw store write advances LMDB MVCC sequence and forces full recheck.
+        graph.store.put_metadata(b"external:probe", b"1")
+        record_reads = 0
+        assert _fresh(graph).commit_horizon == 4
+        assert record_reads == 35
 
     # Subsequent open at the new unchanged MVCC sequence drops back to zero envelope reads.
     record_reads = 0

@@ -130,9 +130,10 @@ def test_snapshot_targeted_reads_decode_only_requested_versions_without_cache_th
 
         assert len(decoded) == 9
         assert decoded == [(c + 1, 17) for c in range(9)]
-        # Because open_read_view already authenticated the prefix on this snapshot,
-        # each targeted lookup read only 1 descriptor + 1 envelope (not 64 sibling envelopes).
-        assert descriptor_reads == 9
+        # On LMDB, authorized commits already populated MVCCSnapshotCache (0 descriptor reads);
+        # on PyRex-tx, first targeted read parses each descriptor once and caches it.
+        expected_desc_reads = 0 if type(graph.store).__name__ == "LMDBStore" else 9
+        assert descriptor_reads == expected_desc_reads
         assert record_reads == 9
         # Commit cache did NOT thrash with the 9 wide commits.
         assert all(commit_id == 10 for _, commit_id in snap.temporal._commit_cache)
@@ -437,3 +438,89 @@ def test_fast_payload_clone_preserves_detachment_cycles_and_subclasses():
     assert cloned_sub is not sub
     cloned_sub.properties["v"].append(2)  # type: ignore[union-attr]
     assert sub.properties["v"] == [1]
+
+
+def test_mvcc_snapshot_cache_reuses_wide_descriptors_and_metadata_across_snapshots(
+    tmp_path, monkeypatch
+):
+    pytest.importorskip("lmdb")
+    from gestaltdb._graph import temporal_descriptor as _descriptor
+
+    db_path = tmp_path / "wide_meta"
+    # Exceed _INLINE_METADATA_THRESHOLD (> 64 KiB) to exercise lazy metadata caching.
+    with GraphDB.create(
+        db_path, backend="lmdb", serializer="json", backend_options={"map_size": 128 * 1024 * 1024}
+    ) as db:
+        for c in range(6):
+            writes = [
+                NodeVersionWrite.assertion(Node(f"e-{c}-{i}", {"i": i}), (0, None))
+                for i in range(64)
+            ]
+            intents = {f"v-{c}-{i}": {"note": "x" * 1200, "idx": i} for i in range(64)}
+            db.temporal.commit_versions(writes, metadata={"synirmos_graph": {"intents": intents}})
+
+    with GraphDB.open(db_path, backend_options={"map_size": 128 * 1024 * 1024}) as db:
+        locs = [db.temporal.locator(cid, 10) for cid in range(1, 7)]
+        parse_desc_calls = 0
+        parse_meta_calls = 0
+        orig_parse_desc = _descriptor.parse_commit_descriptor
+        orig_parse_meta = _descriptor.parse_commit_metadata_only
+
+        def count_desc(*args, **kwargs):
+            nonlocal parse_desc_calls
+            parse_desc_calls += 1
+            return orig_parse_desc(*args, **kwargs)
+
+        def count_meta(*args, **kwargs):
+            nonlocal parse_meta_calls
+            parse_meta_calls += 1
+            return orig_parse_meta(*args, **kwargs)
+
+        monkeypatch.setattr(_snapshot_reads, "parse_commit_descriptor", count_desc)
+        monkeypatch.setattr(_snapshot_reads, "parse_commit_metadata_only", count_meta)
+
+        # Prime view prefix verification on one snapshot so subsequent snapshots use targeted path.
+        with db.current_read_view(capture_provenance=False) as snap, _open_view(snap):
+            pass
+
+        # First targeted snapshot: populates compact descriptors and lazy metadata.
+        with db.current_read_view(capture_provenance=False) as snap, _open_view(snap) as view:
+            resolved = snap.temporal.get_versions_at(locs)
+            assert len(resolved) == 6
+            for cid in range(1, 7):
+                meta = view.get_temporal_commit_metadata(cid)
+                assert meta is not None and "synirmos_graph" in meta
+                with pytest.raises(TypeError):
+                    meta["synirmos_graph"] = {}  # type: ignore[index]
+        assert parse_desc_calls == 6
+        assert parse_meta_calls == 6
+
+        # Second snapshot at the exact same MVCC sequence: 0 descriptor/metadata parses or KV reads.
+        parse_desc_calls = 0
+        parse_meta_calls = 0
+        desc_kv_reads = 0
+        orig_get = LMDBReadSnapshotStore.get_metadata
+
+        def count_desc_kv(store, key):
+            nonlocal desc_kv_reads
+            if key.startswith(_TEMPORAL_COMMIT_PREFIX):
+                desc_kv_reads += 1
+            return orig_get(store, key)
+
+        monkeypatch.setattr(LMDBReadSnapshotStore, "get_metadata", count_desc_kv)
+        with db.current_read_view(capture_provenance=False) as snap, _open_view(snap) as view:
+            resolved = snap.temporal.get_versions_at(locs)
+            assert len(resolved) == 6
+            for cid in range(1, 7):
+                meta = view.get_temporal_commit_metadata(cid)
+                assert meta is not None and "synirmos_graph" in meta
+        assert parse_desc_calls == 0
+        assert parse_meta_calls == 0
+        assert desc_kv_reads == 0
+
+        # Non-standard JSON constant (NaN) in descriptor is rejected on parse.
+        with pytest.raises(TemporalCorruptionError, match="invalid temporal commit descriptor"):
+            _descriptor.parse_commit_descriptor(
+                1,
+                b'{"format_version":1,"commit_id":1,"system_time_us":1,"metadata":{"x":NaN},"version_ids":[],"record_digests":[]}',
+            )
