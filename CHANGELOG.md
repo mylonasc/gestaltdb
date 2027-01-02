@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.18.7 — MVCC snapshot descriptor reuse and write-propagated verification
+
+- Reuse compact validated descriptors and deeply-immutable commit metadata
+  across repeated verifiable read snapshots at the same MVCC sequence (LMDB
+  and transactional PyRex/RocksDB with stock JSON), eliminate redundant JSON
+  round-tripping when freezing parsed commit metadata, and parse large commit
+  metadata (> 64 KiB) lazily on demand (#636, #642).
+- Propagate verified commit state across authorized LMDB write transactions
+  so warm writer `system_horizon()` resolution (#641), writer targeted
+  destination history and commit metadata reads, and post-write
+  `open_read_view()` prefix checks (#630) avoid redundant full-commit decodes
+  and prefix re-hashing.
+- Preserve fail-closed canonical verification on rollbacks, untrusted or raw
+  store writes, native `txn` access, external writes, corruption, gaps, and
+  custom/replaced serializers, and verify all commit record SHA-256 digests
+  before decoding versions in `get_commit_cached`.
+
+No storage format changed and no migration is required.
+
 ## 0.18.6 — Verified temporal version misses
 
 - Skip repeated canonical-history scans for new version IDs in warm LMDB
