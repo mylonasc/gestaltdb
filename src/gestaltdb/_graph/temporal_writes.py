@@ -51,6 +51,7 @@ from .temporal_view_verification import uses_stock_json
 from .entities import Edge, Node
 from .entities import GraphEntityDictSerializer
 from .temporal_types import Clock, EntityKind, PreparedWrite, RetractionIdentity, VersionWrite
+from .temporal_descriptor import ParsedCommitDescriptor, StagedVerifiedCommit
 from .temporal_keys import temporal_commit_key, temporal_record_key, temporal_visible_key
 from .temporal_reads import TemporalReader
 from .temporal_sequence import read_temporal_sequence, reserve_temporal_sequence
@@ -409,6 +410,32 @@ class TemporalCommitter:
         commit = self.reader.get_commit(commit_id)
         if commit is None:
             raise TemporalCorruptionError("new temporal commit was not visible after publication")
+        has_sup = any(item[5] is not None for item in prepared_inputs)
+        digest_bytes = tuple(bytes.fromhex(digest) for digest in record_digests)
+        ordered_ids = tuple(version_id for version_id, _ in prepared)
+        if (
+            self.reader._snapshot_descriptors_eligible()
+            and self.reader.snapshot_descriptors is not None
+        ):
+            self.reader.snapshot_descriptors.stage_commit(
+                StagedVerifiedCommit(
+                    commit_id=commit_id,
+                    marker=marker,
+                    envelope_digests=digest_bytes,
+                    has_supersession=has_sup,
+                    system_time_us=system_time.epoch_microseconds,
+                    descriptor=ParsedCommitDescriptor(
+                        commit_id=commit_id,
+                        system_time=system_time,
+                        metadata=None,
+                        version_ids=ordered_ids,
+                        record_digests=b"".join(digest_bytes),
+                        descriptor_bytes=len(descriptor),
+                    ),
+                    metadata=commit.metadata,
+                    descriptor_bytes=len(descriptor),
+                )
+            )
         coverage = self.reader.version_coverage
         if coverage is not None:
             if (
@@ -422,11 +449,10 @@ class TemporalCommitter:
                     if coverage.staged_catalog is None:
                         coverage.staged_catalog = AdmissionCatalogMemo()
                     if coverage.staged_catalog.can_remember(commit_id):
-                        ids = tuple(version_id for version_id, _ in prepared)
                         coverage.staged_catalog.remember(
-                            commit_id, marker, tuple(bytes.fromhex(digest) for digest in record_digests),
-                            frozenset(ids), has_supersession=any(item[5] is not None for item in prepared_inputs),
-                            ordered_ids=ids,
+                            commit_id, marker, digest_bytes,
+                            frozenset(ordered_ids), has_supersession=has_sup,
+                            ordered_ids=ordered_ids,
                         )
             else:
                 coverage.taint()

@@ -75,8 +75,17 @@ def test_batch_fresh_ids_validate_horizon_once_in_writer_transaction(tmp_path, m
         assert result == []
         assert horizon_calls == 1
         assert index_calls == 1
-        # Only the single system_horizon check decodes the 64-version latest commit;
-        # the 250 fresh IDs add zero extra decodes.
+        # Warm MVCC-verified LMDB writer skips decoding the 64-version latest commit (#641).
+        assert decode_calls == 0
+
+        # Cold handle / invalidated cache validates the latest commit once, then returns to 0.
+        graph.temporal.invalidate_commit_cache()
+        horizon_calls = index_calls = decode_calls = 0
+        with graph.transaction() as tx:
+            result = list(tx.temporal.iter_node_versions_batch(fresh_ids))
+        assert result == []
+        assert horizon_calls == 1
+        assert index_calls == 1
         assert decode_calls == 64
 
 

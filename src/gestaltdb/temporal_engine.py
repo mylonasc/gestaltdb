@@ -48,8 +48,12 @@ from ._graph.temporal_admission import (
     VersionCoverageTracker,
 )
 from ._graph.temporal_cache import CommitCache
-from ._graph.temporal_snapshot_reads import SnapshotDescriptorCache
-from ._graph.temporal_view_verification import ViewPrefixVerification, uses_stock_json
+from ._graph.temporal_snapshot_reads import MVCCSnapshotCache, SnapshotDescriptorCache
+from ._graph.temporal_view_verification import (
+    ViewPrefixVerification,
+    finalize_lmdb_transaction_state,
+    uses_stock_json,
+)
 from ._graph.temporal_types import Clock, ExactEntry, Hydrator, IndexState, IndexWriter, LiveStore, PointInput, RangeEntry, RecordCatalog, RetractionIdentity, TemporalReadSource, VersionWrite
 from ._graph import temporal_indexes as _temporal_indexes
 from ._graph import temporal_orphans as _temporal_orphans
@@ -109,18 +113,22 @@ class TemporalEngine:
             and uses_stock_json(entity_serializer)
         ) else None
         self._admission_catalog: AdmissionCatalogMemo | None = None
-        self._version_coverage_owner = VersionCoverageTracker(store) if (
-            (type(store) is LMDBStore or (type(store) is PyRexStore and store.supports_verifiable_read_snapshots))
-            and uses_stock_json(entity_serializer)
-        ) else None
+        verifiable_store: LMDBStore | PyRexStore | None = (
+            store
+            if (
+                (type(store) is LMDBStore or (type(store) is PyRexStore and store.supports_verifiable_read_snapshots))
+                and uses_stock_json(entity_serializer)
+            )
+            else None
+        )
+        self._version_coverage_owner = VersionCoverageTracker(verifiable_store) if verifiable_store is not None else None
         self._version_coverage: ScopeVersionCoverage | None = None
         # Only concrete LMDB or verifiable transactional PyRex + built-in JSON
         # share semantic checks across snapshots. Custom/stateful decoders don't.
-        self._view_prefix_owner = ViewPrefixVerification(store) if (
-            (type(store) is LMDBStore or (type(store) is PyRexStore and store.supports_verifiable_read_snapshots))
-            and uses_stock_json(entity_serializer)
-        ) else None
+        self._view_prefix_owner = ViewPrefixVerification(verifiable_store) if verifiable_store is not None else None
+        self._snapshot_descriptor_owner = MVCCSnapshotCache(verifiable_store) if verifiable_store is not None else None
         self._view_prefix_verification: ViewPrefixVerification | None = None
+        self._commit_view_prefix_owner: ViewPrefixVerification | None = None
         self._snapshot_descriptors: SnapshotDescriptorCache | None = None
         self._index_validation = _temporal_indexes.SnapshotIndexValidation.for_store(store)
         self._state_key = _temporal_indexes.INDEX_STATE_KEY if state_key is None else state_key
@@ -162,6 +170,14 @@ class TemporalEngine:
                     start_sequence=store._base_sequence,
                     readonly=not store.write,
                 )
+            if self._snapshot_descriptor_owner is not None and store._base_sequence is not None:
+                child._snapshot_descriptors = SnapshotDescriptorCache(
+                    store,
+                    shared=self._snapshot_descriptor_owner,
+                    allow_shared_write=not store.write,
+                )
+                if store.write:
+                    child._commit_view_prefix_owner = self._view_prefix_owner
         elif type(store) is PyRexTransactionStore and store.parent is self._store:
             # Writer reads aren't pinned; the runtime also lacks a sequence
             # from the commit operation itself. Keep canonical miss verification.
@@ -174,8 +190,14 @@ class TemporalEngine:
         except BaseException:
             self._discard_failed_admission()
             raise
-        if self._version_coverage is not None and type(store) is LMDBTransactionStore:
-            self._version_coverage.finalize_commit(store._committed_sequence, self._admission_catalog)
+        if type(store) is LMDBTransactionStore:
+            finalize_lmdb_transaction_state(
+                store,
+                version_coverage=self._version_coverage,
+                admission_catalog=self._admission_catalog,
+                view_prefix_owner=self._commit_view_prefix_owner,
+                snapshot_descriptors=self._snapshot_descriptors,
+            )
 
     def _discard_failed_admission(self) -> None:
         if self._admission_catalog is not None:
@@ -183,6 +205,10 @@ class TemporalEngine:
         if self._version_coverage is not None:
             self._version_coverage.taint()
             self._version_coverage.owner.clear()
+        if self._commit_view_prefix_owner is not None:
+            self._commit_view_prefix_owner.clear_verified_sequence()
+        if self._snapshot_descriptors is not None:
+            self._snapshot_descriptors.clear(clear_shared=True)
 
     def _spawn_snapshot_scope(self, store: KVStore, *, store_path: Path | None) -> TemporalEngine:
         child = self.rebound(store, store_path=store_path)
@@ -196,7 +222,9 @@ class TemporalEngine:
             )
         ):
             child._view_prefix_verification = self._view_prefix_owner
-            child._snapshot_descriptors = SnapshotDescriptorCache(store)
+            child._snapshot_descriptors = SnapshotDescriptorCache(
+                store, shared=self._snapshot_descriptor_owner
+            )
             if self._version_coverage_owner is not None:
                 child._version_coverage = ScopeVersionCoverage(
                     self._version_coverage_owner,
@@ -219,14 +247,9 @@ class TemporalEngine:
     def invalidate_commit_cache(self) -> None:
         """Drop all cached commits; used on close/rebinding/error/cancellation."""
         self._commit_cache.clear()
-        if self._admission_owner is not None:
-            self._admission_owner.clear()
-        if self._version_coverage_owner is not None:
-            self._version_coverage_owner.clear()
-        if self._view_prefix_owner is not None:
-            self._view_prefix_owner.clear()
-        if self._snapshot_descriptors is not None:
-            self._snapshot_descriptors.clear()
+        for owner in (self._admission_owner, self._version_coverage_owner, self._view_prefix_owner, self._snapshot_descriptor_owner, self._snapshot_descriptors):
+            if owner is not None:
+                owner.clear()
         if self._index_validation is not None:
             self._index_validation.stamp = None
 
@@ -235,12 +258,10 @@ class TemporalEngine:
         if self._index_validation is not None and self._index_validation.store is store:
             self._index_validation.stamp = None
         self._commit_cache.discard_store(store)
-        if self._admission_owner is not None and store is self._store:
-            self._admission_owner.clear()
-        if self._version_coverage_owner is not None and store is self._store:
-            self._version_coverage_owner.clear()
-        if self._view_prefix_owner is not None and store is self._store:
-            self._view_prefix_owner.clear()
+        if store is self._store:
+            for owner in (self._admission_owner, self._version_coverage_owner, self._view_prefix_owner, self._snapshot_descriptor_owner):
+                if owner is not None:
+                    owner.clear()
         if self._snapshot_descriptors is not None and self._snapshot_descriptors.store is store:
             self._snapshot_descriptors.clear()
 

@@ -96,7 +96,17 @@ def normalize_temporal_instant(value: Union[TemporalInput, str]) -> TemporalInst
     return TemporalInstant.from_value(value)
 
 
+def reject_json_constant(value: str) -> object:
+    """Reject non-standard JSON constants (NaN/Infinity) during ``json.loads``."""
+    raise TemporalVersionError(f"temporal metadata must be JSON-compatible: {value}")
+
+
 def _freeze_json(value: object) -> object:
+    value_type = type(value)
+    if value_type is dict:
+        return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
+    if value_type is list:
+        return tuple(_freeze_json(item) for item in value)
     if isinstance(value, dict):
         return MappingProxyType({str(key): _freeze_json(item) for key, item in value.items()})
     if isinstance(value, list):
@@ -104,8 +114,16 @@ def _freeze_json(value: object) -> object:
     return value
 
 
+def freeze_parsed_json_mapping(value: Mapping[str, object]) -> Mapping[str, object]:
+    """Freeze a freshly parsed JSON object without re-serializing it."""
+    return _freeze_json(value)  # type: ignore[return-value]
+
+
 def immutable_metadata(value: Optional[Mapping[str, object]]) -> Mapping[str, object]:
-    copied = json.loads(canonical_json_bytes(dict(value or {})).decode("utf-8"))
+    copied = json.loads(
+        canonical_json_bytes(dict(value or {})).decode("utf-8"),
+        parse_constant=reject_json_constant,
+    )
     return _freeze_json(copied)  # type: ignore[return-value]
 
 
